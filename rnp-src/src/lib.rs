@@ -48,7 +48,7 @@ pub const RNP_VERSION: &str = "0.18.1";
 ///
 /// To bump: update the SHA to the new upstream tip, run the
 /// vendored+pqc build (CI job "pqc + crypto-refresh" validates), ship.
-const RNP_HEAD_REF: &str = "470695b98abe8a427fc47847acb387c089cb156d";
+const RNP_HEAD_REF: &str = "4c7055483e9b59bde8f1b80e391954a4e2cfaa5c";
 
 const BZIP2_VERSION: &str = "1.0.8";
 
