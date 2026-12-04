@@ -3,7 +3,7 @@
 //! signature error list / revoker, and op-level sign options.
 
 mod common;
-use common::signing_key;
+use common::{signing_key, signing_key_v6};
 
 use rnp::algorithm::Compression;
 use rnp::keygen::{
@@ -161,7 +161,13 @@ fn valid_signature_has_no_errors() {
 #[test]
 fn signer_op_level_options_land_in_packets() {
     let ctx = Context::new().expect("ctx");
-    let key = signing_key(&ctx, "op-lvl <ol@example.com>");
+    // The produced literal packet's version follows the key's version —
+    // v6 omits the filename (RFC 9580's SHOULD NOT), v4 keeps it. librnp
+    // main's default keygen version is v4 (generate-key.cpp's keygen_desc_t
+    // default is PGP_V4), so the crypto-refresh expectation (empty name)
+    // requires minting the key v6 explicitly; on the 470695b9 pin the
+    // default was v6 and this test's arm selection happened to line up.
+    let key = signing_key_v6(&ctx, "op-lvl <ol@example.com>");
     let creation = unix_now();
 
     let signed = Signer::new(&ctx, b"op-level payload", Mode::Inline)
