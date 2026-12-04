@@ -513,12 +513,21 @@ fn emit_link_directives(loc: &LibrnpLocation) {
             //     CryptGenRandom, CryptReleaseContext) — only when json-c
             //     is linked (0.18.1 flavor)
             //   - ws2_32 / crypt32: Botan's Winsock + CryptoAPI usage
+            //   - shell32: file-utils.cpp's SHGetFolderPathW (the Shell
+            //     Path API, src/common/file-utils.cpp) — the HEAD flavor
+            //     keeps the reference alive, so a downstream bin that
+            //     links the vendored archive must resolve it (tebako#1189:
+            //     tebako-shim's dispatch died on
+            //     `__imp_SHGetFolderPathW` with the archive in the link
+            //     and no shell32 in the args; tebako.exe's SHELL32.dll
+            //     import is the live proof).
             if cfg_target_os("windows") {
                 if loc.link_json_c {
                     println!("cargo:rustc-link-lib=dylib=advapi32");
                 }
                 println!("cargo:rustc-link-lib=dylib=ws2_32");
                 println!("cargo:rustc-link-lib=dylib=crypt32");
+                println!("cargo:rustc-link-lib=dylib=shell32");
             }
         }
     }
