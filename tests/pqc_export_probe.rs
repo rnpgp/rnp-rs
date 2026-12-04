@@ -196,8 +196,7 @@ fn variant_d_binary_export_and_packet_dump() {
         .expect("public binary export");
     // The packet dump parses the same bytes fine — the loader's deeper
     // validation rejects them, not the serializer's structure.
-    rnp::dump_packets_bytes_to_json(&public_bin, Default::default())
-        .expect("packet dump parses");
+    rnp::dump_packets_bytes_to_json(&public_bin, Default::default()).expect("packet dump parses");
     let pub_ctx = Context::new().expect("pub ctx");
     pub_ctx
         .load_keys(KeyringFormat::Gpg, &public_bin, LoadSaveFlags::PUBLIC)
