@@ -22,12 +22,19 @@ pqc = ["crypto-refresh"]
 crypto-refresh = []
 
 [dependencies]
-# Botan 3.13.0. The short-RSA-MPI decrypt failure it exposed in librnp
-# 0.18.1 (rnpgp/rnp#2465, rnp-rs#79) is backported via
-# patches/rsa-short-mpi-botan-3.13.patch, so 3.13 is safe again.
-# Pinned exactly (not >=): botan-src 0.31300.1 switched Windows builds to
-# nmake, which does not exist under MSYS2/mingw.
-botan-src = "=0.31300.0"
+# Botan 3.14.1 (0.31401.0). The short-RSA-MPI decrypt failure Botan's
+# strict-length checks expose in librnp 0.18.1 (rnpgp/rnp#2465, rnp-rs#79)
+# is backported via patches/rsa-short-mpi-botan-3.13.patch — that patch is
+# scoped to the vendored 0.18.1 librnp tree (rnp main already carries the
+# upstream fix, rnpgp/rnp@82283888), so it stays valid across the Botan
+# bump; the Head flavor needs no patch.
+# Pinned exactly (not >=): botan-src 0.31300.1+ selects nmake by
+# cfg(target_os = "windows"), but nmake only exists inside a VS developer
+# environment — under windows-gnu/MSYS2 (UCRT64) configure emits a GNU
+# Makefile and make is the tool that exists, so the vendored Windows leg
+# depends on the upstream fix (randombit/botan-rs#218: select by
+# target_env) shipping in a released botan-src.
+botan-src = "=0.31401.0"
 # Pure-Rust HTTP + tarball extraction so we don't depend on the system
 # having curl + tar in PATH (Windows runners don't always have curl).
 flate2 = "1"
