@@ -10,16 +10,20 @@ crate, `rnp-src`'s build script downloads and compiles:
 
 | Dependency | Version | Purpose |
 |---|---|---|
-| **Botan** | 3.12.0 (via [`botan-src`](https://crates.io/crates/botan-src)) | Cryptographic backend |
-| **json-c** | 0.17 | JSON parsing (librnp dependency) |
+| **Botan** | 3.14.1 (via [`botan-src`](https://crates.io/crates/botan-src)) | Cryptographic backend |
 | **zlib** | 1.3.1 | Compression |
 | **bzip2** | 1.0.8 | Compression (with `bz_internal_error` shim) |
-| **librnp** | 0.18.1 (or HEAD — see below) | OpenPGP implementation (the thing we actually wrap) |
+| **librnp** | pinned commit of `main`, reported as 0.19.0-pre | OpenPGP implementation (the thing we actually wrap) |
 
-All five are statically linked into the final Rust binary. No system libraries required.
+All four are statically linked into the final Rust binary. No system libraries
+required. json-c stays a known dependency for librnp releases older than
+0.19.0, which is what
+[`Flavor::needs_json_c`](https://docs.rs/rnp-src/latest/rnp_src/enum.Flavor.html#method.needs_json_c)
+tracks; no current flavor needs it, because librnp vendors nlohmann/json.
 
 Source tarballs are downloaded at build time via pure-Rust HTTP + decompression
-(ureq + flate2 + tar), so `curl` and `tar` are **not** required on the host.
+(ureq + flate2 + tar), so `curl` and `tar` are **not** required on the host. The
+librnp source is a git checkout of the pinned commit, so `git` **is** required.
 
 ## Usage
 
@@ -35,12 +39,26 @@ rnp = { version = "0.1", features = ["vendored"] }
 
 | Feature | Description |
 |---|---|
-| `pqc` | Builds librnp with `ENABLE_PQC=ON` and Botan with PQC modules (ML-KEM, ML-DSA, SLH-DSA). Clones librnp HEAD instead of 0.18.1 (PQC code paths in 0.18.1 are incompatible with Botan 3.12's opaque EC types). |
-| `crypto-refresh` | Builds librnp with `ENABLE_CRYPTO_REFRESH=ON`. Same HEAD-vs-0.18.1 reasoning as `pqc`. |
+| `pqc` | Builds librnp with `ENABLE_PQC=ON` and Botan with the PQC modules (ML-KEM, ML-DSA, SLH-DSA). Implies `crypto-refresh`. |
+| `crypto-refresh` | Builds librnp with `ENABLE_CRYPTO_REFRESH=ON` (RFC 9580: v6 keys and signatures, AEAD v2 SEIPD, Argon2). |
 
-When **neither** feature is on, rnp-src uses the librnp **0.18.1** release
-tarball. When **either** is on, rnp-src clones librnp **HEAD** (pinned to
-`main`) and patches it for Botan 3.12 compatibility.
+Every feature combo compiles the **same pinned librnp commit** — `RNP_REF`
+in `src/lib.rs`, a commit of `rnpgp/rnp` `main` past v0.18.1, replaced by
+the `v0.19.0` release tarball at release time. The features only add CMake
+options, and both options are always passed explicitly:
+
+| Flavor | librnp configuration |
+|---|---|
+| neither feature | `ENABLE_PQC=OFF`, `ENABLE_CRYPTO_REFRESH=OFF` |
+| `crypto-refresh` | `ENABLE_CRYPTO_REFRESH=ON` |
+| `pqc` | `ENABLE_PQC=ON` + `ENABLE_CRYPTO_REFRESH=ON` |
+
+The crypto-refresh is switched off explicitly for the default flavor
+because librnp 0.19.0 turns it on by default; the crate's feature set is
+what decides between v4 and v6 keys. Each flavor installs into its own
+prefix under `OUT_DIR` (`rnp-<pin>`, `rnp-<pin>-crypto-refresh`,
+`rnp-<pin>-pqc`), so cached artifacts of one flavor are never served to
+another.
 
 ## Platform support
 
@@ -60,14 +78,14 @@ tarball. When **either** is on, rnp-src clones librnp **HEAD** (pinned to
 - **make** (for bzip2 and Botan; not needed on platforms with Ninja-only cmake)
 
 No `curl`, `tar`, or `bsdtar` needed — source downloads are pure Rust
-(ureq + flate2 + tar). `git` is needed only when the `pqc` or
-`crypto-refresh` feature is on (librnp HEAD is cloned via git).
+(ureq + flate2 + tar). `git` is required: the pinned librnp commit is cloned
+and checked out on every build.
 
-First build takes ~5-10 min (Botan dominates); cached in `OUT_DIR` after that.
+First build takes ~30-40 min (Botan dominates); cached in `OUT_DIR` after that.
 
 ### Steering the compilers
 
-rnp-src picks the compilers for the librnp (and json-c/zlib/bzip2) builds
+rnp-src picks the compilers for the librnp (and zlib/bzip2) builds
 with one precedence:
 
 1. **`CC` / `CXX` environment variables** — set both when the two differ
