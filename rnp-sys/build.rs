@@ -116,15 +116,16 @@ struct LibrnpLocation {
     include_dir: PathBuf,
     lib_dir: Option<PathBuf>,
     link_mode: LinkMode,
-    /// Vendored mode only: which librnp source was built ("0.18.1" / "head").
-    /// Drives pregenerated-bindings selection; None for system/explicit.
+    /// Vendored mode only: which librnp release the built sources belong
+    /// to (rnp-src's `RNP_VERSION`). Drives pregenerated-bindings
+    /// selection; None for system/explicit.
     librnp_version: Option<String>,
     /// Additional `-L` paths emitted via cargo:rustc-link-search. Empty
     /// for System/Explicit; populated by Vendored to surface per-dep
     /// install prefixes (Botan, json-c, zlib, bzip2).
     extra_lib_dirs: Vec<PathBuf>,
     /// Vendored mode only: whether json-c was built and must be linked.
-    /// False for the HEAD flavor — librnp main vendors nlohmann/json
+    /// False for every current flavor — librnp vendors nlohmann/json
     /// (upstream 4f5c4e6e) and no longer links json-c.
     link_json_c: bool,
     /// Library names to link, with mode-appropriate prefix. When non-empty,
@@ -341,11 +342,11 @@ fn locate_via_hardcoded_paths() -> LibrnpLocation {
 //   2. RNP_BINDINGS_PREGENERATED=1  → always the shipped file (escape
 //      hatch for cross builds in Explicit/System mode)
 //   3. auto: vendored build against the exact librnp version the file was
-//      generated from (HEAD always falls back — its API surface drifts)
+//      generated from (any other version falls back to runtime bindgen)
 // -----------------------------------------------------------------------
 
 /// librnp version the shipped pregenerated bindings were generated against.
-const PREGENERATED_LIBRNP_VERSION: &str = "0.18.1";
+const PREGENERATED_LIBRNP_VERSION: &str = "0.19.0-pre";
 
 fn pregenerated_bindings_path() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -511,10 +512,10 @@ fn emit_link_directives(loc: &LibrnpLocation) {
             // static archives:
             //   - advapi32: json-c's random_seed.c (CryptAcquireContext,
             //     CryptGenRandom, CryptReleaseContext) — only when json-c
-            //     is linked (0.18.1 flavor)
+            //     is linked (no current flavor)
             //   - ws2_32 / crypt32: Botan's Winsock + CryptoAPI usage
             //   - shell32: file-utils.cpp's SHGetFolderPathW (the Shell
-            //     Path API, src/common/file-utils.cpp) — the HEAD flavor
+            //     Path API, src/common/file-utils.cpp) — the pinned flavor
             //     keeps the reference alive, so a downstream bin that
             //     links the vendored archive must resolve it (tebako#1189:
             //     tebako-shim's dispatch died on
