@@ -116,9 +116,9 @@ support is feature-gated. MSRV is **Rust 1.88** (let-chains in
 
 | Feature          | Default | Description                                                                                                                                                          |
 |------------------|---------|----------------------------------------------------------------------------------------------------------------------------------------------------------------------|
-| `vendored`       | off     | Compile librnp + Botan + json-c + zlib + bzip2 from source via the `rnp-src` crate and statically link. Fully self-contained — no system libraries required. First build ~10 min (Botan); cached in `OUT_DIR` after that. |
+| `vendored`       | off     | Compile librnp + Botan + zlib + bzip2 from source via the `rnp-src` crate and statically link. Fully self-contained — no system libraries required. First build ~40 min (Botan); cached in `OUT_DIR` after that. |
 | `vendored-minimal` | off   | Implies `vendored`. (Future: select a minimal Botan module set for smaller binaries.) |
-| `pqc`            | off     | Build with `ENABLE_PQC=ON` and expose PQC algorithm constants (ML-KEM, ML-DSA, SLH-DSA) + `Encryptor::prefer_pqc_enc_subkey`. Requires `vendored` (system librnp rarely has PQC). |
+| `pqc`            | off     | Build with `ENABLE_PQC=ON` and expose the PQC composites of librnp 0.19.0 (`PqcAlgorithm`, `KeyBuilder::new_pqc`, `Encryptor::prefer_pqc_enc_subkey`). Implies `crypto-refresh`. Requires `vendored` (system librnp rarely has PQC). |
 | `crypto-refresh` | off     | Expose v6 keys, crypto-refresh algorithm names, and v6 PKESK/SKESK. Requires `vendored`. |
 | `logging`        | off     | Gate `Context::set_log_fd` / `set_log_file` for directing librnp's diagnostic output.                                                                                |
 
@@ -231,8 +231,16 @@ let key = KeyBuilder::new(Algorithm::Rsa)
 | `generate_key_json`                             | `rnp_generate_key_json`                   |
 
 Algorithm coverage: RSA, DSA, ElGamal, ECDSA/ECDH (NIST/Brainpool
-curves), EdDSA, X25519, SM2, plus the PQC composites (`ML-KEM`,
-`ML-DSA`, `SLH-DSA`) when built with the `pqc` feature.
+curves), EdDSA, X25519, SM2, plus the fifteen PQC composites of librnp
+0.19.0 when built with the `pqc` feature: `ML-KEM-768+X25519`,
+`ML-KEM-1024+X448`, `ML-KEM-768+ECDH-P384`, `ML-KEM-1024+ECDH-P521`,
+`ML-KEM-768+ECDH-BP384`, `ML-KEM-1024+ECDH-BP512`, `ML-DSA-65+ED25519`,
+`ML-DSA-87+ED448`, `ML-DSA-65+ECDSA-P384`, `ML-DSA-87+ECDSA-P521`,
+`ML-DSA-65+ECDSA-BP384`, `ML-DSA-87+ECDSA-BP512`, `SLH-DSA-SHAKE-128f`,
+`SLH-DSA-SHAKE-128s` and `SLH-DSA-SHAKE-256s`. Use
+[`PqcAlgorithm::ALL`](https://docs.rs/rnp/latest/rnp/enum.PqcAlgorithm.html)
+to iterate them and `KeyBuilder::new_pqc` / `add_pqc_signing_subkey` /
+`add_pqc_encryption_subkey` to generate keys.
 
 ### Key inspection
 
@@ -530,45 +538,56 @@ cargo build
 ### Vendored (compile everything from source)
 
 ```toml
-# Default: librnp 0.18.1 + Botan 3.12 + all deps, statically linked
+# Default: the pinned librnp 0.19.0 pre-release + Botan 3.14.1 + all
+# deps, statically linked
 [dependencies]
 rnp = { version = "0.1", features = ["vendored"] }
 
-# PQC + crypto-refresh: librnp HEAD + Botan with PQC modules
-rnp = { version = "0.1", features = ["vendored", "pqc", "crypto-refresh"] }
+# PQC + crypto-refresh: the same librnp, with ENABLE_PQC=ON and Botan's
+# PQC modules enabled (pqc implies crypto-refresh)
+rnp = { version = "0.1", features = ["vendored", "pqc"] }
 ```
 
-No system librnp, Botan, json-c, zlib, or bzip2 required — the `rnp-src`
-crate downloads and compiles them all. Source downloads are pure Rust
-(ureq + flate2 + tar), so `curl` and `tar` are not needed on the host.
+No system librnp, Botan, zlib, or bzip2 required — the `rnp-src`
+crate downloads and compiles them all. Dependency downloads are pure Rust
+(ureq + flate2 + tar), so `curl` and `tar` are not needed on the host; the
+librnp source itself is a git checkout (see below).
 
 Build requirements: **C/C++ compiler**, **cmake**, **python3** (for
-Botan's `configure.py`), and **patch** (applies the librnp 0.18.1
-backport). On Windows, use **MSYS2 UCRT64** (`mingw-w64-ucrt-x86_64-gcc`,
-`cmake`, `make`, `python3`, `patch`).
+Botan's `configure.py`), and **git** (checks out the pinned librnp
+commit). On Windows, use **MSYS2 UCRT64** (`mingw-w64-ucrt-x86_64-gcc`,
+`cmake`, `make`, `python3`).
 
-| Feature combo | librnp | Botan | When to use |
+Every feature combo compiles the **same pinned librnp commit**
+(`RNP_REF` in `rnp-src/src/lib.rs`), fetched and checked out on every
+build so cached clones track the pin. The pin is a commit on `rnpgp/rnp`
+`main` past v0.18.1; it is replaced by the `v0.19.0` release tarball when
+that tag exists. The features only add CMake options:
+
+| Feature combo | librnp configuration | Botan | When to use |
 |---|---|---|---|
-| `vendored` | 0.18.1 (stable tarball + backports) | 3.13.0 (full) | Default — all RFC 9580 algorithms |
-| `vendored` + `pqc` | `main` @ `470695b9` (pinned clone) | 3.13.0 (PQC modules enabled) | ML-KEM / ML-DSA / SLH-DSA signing + encryption |
-| `vendored` + `crypto-refresh` | `main` @ `470695b9` (pinned clone) | 3.13.0 (full) | v6 keys, crypto-refresh algorithm names |
+| `vendored` | `ENABLE_PQC=OFF`, `ENABLE_CRYPTO_REFRESH=OFF` | 3.14.1 (full) | Default — v4 keys, all classical algorithms |
+| `vendored` + `crypto-refresh` | `ENABLE_CRYPTO_REFRESH=ON` | 3.14.1 (full) | v6 keys and signatures, AEAD v2 SEIPD |
+| `vendored` + `pqc` | `ENABLE_PQC=ON` + crypto-refresh | 3.14.1 (PQC modules enabled) | ML-KEM / ML-DSA / SLH-DSA signing + encryption |
 
-The HEAD flavor builds from a **pinned** upstream commit (see
-`RNP_HEAD_REF` in `rnp-src/src/lib.rs`) that is fetched and checked out on
-every build — cached clones track the pin. Unlike the 0.18.1 flavor, it
-does not compile json-c: upstream `main` vendors nlohmann/json as a single
-header (rnpgp/rnp@4f5c4e6e).
+Both CMake options are passed explicitly for every combo because librnp
+0.19.0 turns the crypto-refresh on by default: this crate's feature set,
+not librnp's default, decides whether you get v4 or v6 keys. Making PQC
+part of the default feature set is an open decision
+(#[129](https://github.com/rnpgp/rnp-rs/issues/129)).
 
-The 0.18.1 tarball carries one backport:
-`patches/rsa-short-mpi-botan-3.13.patch` in `rnp-src` pads short
-RSA MPIs to the modulus length — without it, Botan 3.13's strict length
-checks reject ~1/256 of random RSA ciphertexts/signatures
-([rnpgp/rnp#2465](https://github.com/rnpgp/rnp/issues/2465); fixed
-upstream by rnpgp/rnp@82283888, backported here until a librnp release
-carries it).
+Notes on the pin:
 
-PQC/crypto-refresh use librnp HEAD because 0.18.1's PQC code paths are
-incompatible with Botan 3.12's opaque EC types.
+- Botan 3.14.1 is the recommended version for librnp 0.19.0 (3.10.0 is the
+  oldest with the PQC modules; 3.13.0 has a secp521r1 defect that the
+  P-521 composites exercise). OpenSSL needs 3.5 or newer for PQC.
+- No backport patch is applied any more: the short-RSA-MPI padding fix
+  that Botan 3.13's strict length checks needed in librnp 0.18.1
+  ([rnpgp/rnp#2465](https://github.com/rnpgp/rnp/issues/2465),
+  rnpgp/rnp@82283888) is in the pinned tree.
+- The composite algorithm names and their wire code points changed in
+  0.19.0: keys generated by librnp 0.18.x carry the old code points and
+  cannot be read. Do not reuse 0.18.x fixtures.
 
 ### Pregenerated bindings (cross builds)
 
@@ -577,7 +596,7 @@ minimal cross containers often lack (the common failure is libclang unable
 to find `stdbool.h`). The crate therefore ships pregenerated bindings
 (`bindings/bindings-<librnp-version>.rs`) and uses them automatically
 whenever the headers are known to match — i.e. `vendored` builds against
-librnp 0.18.1. The file is target-independent (rnp.h is opaque handles +
+the librnp release the file was generated from. The file is target-independent (rnp.h is opaque handles +
 primitives; C types render as per-target `std::os::raw` aliases).
 
 | Env var | Effect |
