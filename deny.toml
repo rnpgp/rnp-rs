@@ -11,7 +11,15 @@ version = 2
 # for security-sensitive operations — sequoia is purely a sanity-check
 # oracle. Re-evaluate when RustCrypto/RSA cuts a fixed release.
 ignore = [
-    { id = "RUSTSEC-2023-0071", reason = "rsa via sequoia-openpgp (dev-only); no safe upgrade; not on a sensitive path" }
+    { id = "RUSTSEC-2023-0071", reason = "rsa via sequoia-openpgp (dev-only); no safe upgrade; not on a sensitive path" },
+    # crypto-bigint 0.5.5 (transitive via sequoia-openpgp's crypto-rust
+    # backend, the same dev-only parity oracle as RUSTSEC-2023-0071 above)
+    # has RUSTSEC-2026-0387 (timing variability in constant-time-intended
+    # ops). The fix shipped in crypto-bigint 0.7.6+ (>= 0.7.9 unyanked),
+    # which sequoia-openpgp 2.x does not accept; moving to sequoia 3.x is
+    # a test-oracle upgrade of its own. Not exploitable in our paths: the
+    # crate never ships — sequoia only cross-validates test vectors.
+    { id = "RUSTSEC-2026-0387", reason = "crypto-bigint via sequoia-openpgp (dev-only parity oracle); fix needs sequoia 3.x; not shipped" },
 ]
 
 [licenses]
