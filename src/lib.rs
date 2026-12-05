@@ -97,15 +97,16 @@
 //!
 //! | Feature | Description |
 //! |---------|-------------|
-//! | `vendored` | Compile librnp + Botan + json-c + zlib + bzip2 from source via the `rnp-src` crate and statically link the result. |
-//! | `pqc` | Expose PQC algorithm constants and `Encryptor::prefer_pqc_enc_subkey`. Requires librnp built with `ENABLE_PQC=ON`. |
-//! | `crypto-refresh` | Expose v6 keys, crypto-refresh algorithms, and v6 PKESK/SKESK. Requires librnp built with `ENABLE_CRYPTO_REFRESH=ON`. |
+//! | `vendored` | Compile librnp + Botan + zlib + bzip2 from source via the `rnp-src` crate and statically link the result. |
+//! | `pqc` | Expose the PQC composites of librnp 0.19.0 ([`PqcAlgorithm`], `KeyBuilder::new_pqc`, `Encryptor::prefer_pqc_enc_subkey`) and build librnp with `ENABLE_PQC=ON`. Implies `crypto-refresh`. |
+//! | `crypto-refresh` | Expose v6 keys, crypto-refresh algorithms, and v6 PKESK/SKESK. Builds librnp with `ENABLE_CRYPTO_REFRESH=ON`. |
 //! | `logging` | Gate `Context::set_log_fd` / `set_log_file`. |
 //!
 //! ## Status
 //!
-//! This crate exercises **all 293 public functions** librnp 0.18.1
-//! declares in `rnp.h` (4 as documented equivalents; see
+//! This crate exercises the public functions librnp declares in `rnp.h`
+//! (the 293 of 0.18.1, plus most of what 0.19.0 adds; the remainder are
+//! documented equivalents or listed as not wrapped yet; see
 //! [`docs/PARITY.md`](https://github.com/rnpgp/rnp-rs/blob/main/docs/PARITY.md)
 //! for the per-function mapping and the audit that keeps it true). The
 //! per-phase TODO files in
@@ -194,7 +195,8 @@ pub use verify::{
     VerifySignature,
 };
 
-/// librnp version string, e.g. `"0.18.1"`.
+/// librnp version string, e.g. `"0.19.0"` for the vendored build of the
+/// pinned source (or whatever the system library reports).
 pub fn version_string() -> String {
     crate::version::version_string()
 }

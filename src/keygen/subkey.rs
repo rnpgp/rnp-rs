@@ -34,7 +34,8 @@ impl SubkeyBuilder {
 
     /// Create a subkey builder from a raw algorithm name string.
     /// Use this for algorithms not in the [`Algorithm`] enum (e.g.
-    /// PQC composite algorithms under the `pqc` feature).
+    /// PQC composite algorithms under the `pqc` feature, for which
+    /// [`Self::new_pqc`] is the typed form).
     pub fn new_str(alg: &str) -> Self {
         SubkeyBuilder {
             alg_str: alg.to_string(),
@@ -47,6 +48,14 @@ impl SubkeyBuilder {
             protection: None,
             request_password: false,
         }
+    }
+
+    /// Create a subkey builder for a PQC composite algorithm, e.g. an
+    /// `ML-KEM-768+X25519` encryption subkey. Requires the `pqc` Cargo
+    /// feature and a librnp built with `ENABLE_PQC=ON`.
+    #[cfg(feature = "pqc")]
+    pub fn new_pqc(alg: super::PqcAlgorithm) -> Self {
+        Self::new_str(alg.as_str())
     }
 
     pub fn bits(mut self, n: u32) -> Self {
