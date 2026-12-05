@@ -8,12 +8,20 @@
  * without waiting for the upstream fix; it is removed when the fix ships.
  *
  * botan-src invokes:  nmake /NOLOGO /F <build_dir>/Makefile libs
- * we translate to:    mingw32-make -f <build_dir>/Makefile libs
+ * we translate to:    make -f <build_dir>/Makefile libs
  *
- * /NOLOGO is nmake's quiet flag (dropped); /F is nmake's forced-rebuild
- * flag (dropped — GNU make has no equivalent); the makefile and the target
- * pass through verbatim. Every other argument (including any future nmake
- * flag forms) also passes through so the shim never silently eats an arg.
+ * The default tool is MSYS2's `make` (the Unix-personality make that
+ * botan-src <= 0.31300.0 invoked directly on this leg — the proven
+ * working combination for Botan's GNU makefile with forward-slash
+ * Windows paths). mingw32-make (the native-cmd.exe-personality make)
+ * echo-ran the recipes but produced no botan-3.lib (rnpgp/rnp-rs#128's
+ * windows leg, run 47353676172), so it is NOT the default; override via
+ * NMAKE_SHIM_MAKE only for experiments.
+ *
+ * /NOLOGO is nmake's quiet flag (dropped); /F is nmake's makefile flag
+ * (dropped — its operand passes through and lands after our own -f, which
+ * is exactly GNU make's spelling). Every other argument passes through
+ * verbatim so the shim never silently eats an arg.
  */
 #include <stdio.h>
 #include <stdlib.h>
@@ -31,7 +39,7 @@ int main(int argc, char **argv)
   int n = 0;
   const char *mk = getenv("NMAKE_SHIM_MAKE");
   if (!mk || !*mk)
-    mk = "mingw32-make";
+    mk = "make";
   out[n++] = (char *) mk;
   out[n++] = (char *) "-f";
   for (int i = 1; i < argc; i++) {
