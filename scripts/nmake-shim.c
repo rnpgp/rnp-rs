@@ -1,11 +1,12 @@
 /*
- * nmake-shim.c — translate nmake-style args to GNU make args and exec
- * mingw32-make. Workaround for randombit/botan-rs#218 (botan-src selects
- * nmake on every Windows build by cfg(target_os = "windows"), but nmake
- * only exists inside a Visual Studio developer environment, and under
- * MSYS2/UCRT64 Botan's configure.py emits a GNU Makefile nmake could not
- * parse anyway). This shim lets the vendored Windows leg build Botan 3.14
- * without waiting for the upstream fix; it is removed when the fix ships.
+ * nmake-shim.c — translate nmake-style args to GNU make args and run
+ * GNU make IN THE FOREGROUND, propagating its real exit code. Workaround
+ * for randombit/botan-rs#218 (botan-src selects nmake on every Windows
+ * build by cfg(target_os = "windows"), but nmake only exists inside a
+ * Visual Studio developer environment, and under MSYS2/UCRT64 Botan's
+ * configure.py emits a GNU Makefile nmake could not parse anyway). This
+ * shim lets the vendored Windows leg build Botan 3.14 without waiting
+ * for the upstream fix; it is removed when the fix ships.
  *
  * botan-src invokes:  nmake /NOLOGO /F <build_dir>/Makefile libs
  * we translate to:    make -f <build_dir>/Makefile libs
@@ -13,15 +14,26 @@
  * The default tool is MSYS2's `make` (the Unix-personality make that
  * botan-src <= 0.31300.0 invoked directly on this leg — the proven
  * working combination for Botan's GNU makefile with forward-slash
- * Windows paths). mingw32-make (the native-cmd.exe-personality make)
- * echo-ran the recipes but produced no botan-3.lib (rnpgp/rnp-rs#128's
- * windows leg, run 47353676172), so it is NOT the default; override via
- * NMAKE_SHIM_MAKE only for experiments.
+ * Windows paths). Override via NMAKE_SHIM_MAKE only for experiments.
  *
  * /NOLOGO is nmake's quiet flag (dropped); /F is nmake's makefile flag
  * (dropped — its operand passes through and lands after our own -f, which
  * is exactly GNU make's spelling). Every other argument passes through
  * verbatim so the shim never silently eats an arg.
+ *
+ * THE FOREGROUND RULE (rnpgp/rnp-rs#128, the detached-make bug): the
+ * first shim version exec'd the make with execvp on Windows too. Under
+ * the mingw-w64/UCRT CRT, execvp is _P_OVERLAY — it DETACHES the child:
+ * the shim exited 0 immediately, the caller's spawn().wait() returned,
+ * and the build proceeded to check for botan-3.lib while the detached
+ * make was still compiling (the lib appeared ~0.3 s after the build
+ * script panicked on its absence; cargo's wait_with_output held the
+ * pipes open for the nine minutes the detached make was still writing,
+ * which is why the failure replay arrived so late and the compiler
+ * warnings printed after the panic backtrace). On Windows this shim now
+ * _spawnvp(_P_WAIT)s — run the child in the foreground and return its
+ * real exit code. On POSIX, execvp already has the right semantics (the
+ * shim's PID becomes make's, and the caller's wait() waits for make).
  */
 #include <stdio.h>
 #include <stdlib.h>
@@ -51,7 +63,18 @@ int main(int argc, char **argv)
     out[n++] = (char *) a;
   }
   out[n] = NULL;
+#if defined(_WIN32)
+  {
+    intptr_t rc = _spawnvp(_P_WAIT, mk, out);
+    if (rc == -1) {
+      fprintf(stderr, "nmake-shim: cannot spawn %s: %s\n", mk, strerror(errno));
+      return 127;
+    }
+    return (int) rc;
+  }
+#else
   execvp(mk, out);
   fprintf(stderr, "nmake-shim: cannot exec %s: %s\n", mk, strerror(errno));
   return 127;
+#endif
 }
