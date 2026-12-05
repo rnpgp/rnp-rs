@@ -305,6 +305,24 @@ jobs:
         shell: msys2 {0}
         run: cargo test --features vendored --target x86_64-pc-windows-gnu --no-fail-fast
 
+      # Runs only when the leg fails: show what the vendored Botan build
+      # actually left behind (botan-rs#218 workaround diagnostics — cargo's
+      # failure replay truncates the build script's captured output, so the
+      # make/ar error lines are invisible without this).
+      - name: Forensics on the vendored Botan build (failure only)
+        if: failure()
+        shell: msys2 {0}
+        run: |
+          set -x
+          make --version | head -2
+          mingw32-make --version | head -2 || true
+          ar --version | head -1
+          for mk in target/x86_64-pc-windows-gnu/debug/build/rnp-sys-*/out/botan-build/Makefile; do
+            echo "== $mk"; grep -nE "^LIBRARIES|^libs|^all:" "$mk" | head -5
+            bd=$(dirname "$mk"); ls -la "$bd" | head -15
+            src=$(dirname "$bd")/botan-src; ls -d "$src"/*/ 2>/dev/null | head -3
+          done
+
   # ---------------------------------------------------------------------
   # Miri — run the unsafe-code paths (ffi_safe, callbacks, Drop impls)
   # under Miri to catch undefined behavior. Currently focused on the
