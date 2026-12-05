@@ -27,16 +27,16 @@ pub fn signing_key<'a>(ctx: &'a Context, uid: &str) -> rnp::Key<'a> {
 /// follows the key's version, and v6 omits the filename per RFC 9580's
 /// SHOULD NOT); the default version (v4) otherwise.
 pub fn signing_key_v6<'a>(ctx: &'a Context, uid: &str) -> rnp::Key<'a> {
-    let mut b = KeyBuilder::new(Algorithm::Rsa)
+    let b = KeyBuilder::new(Algorithm::Rsa)
         .bits(2048)
         .userid(uid)
         .hash(Hash::Sha256)
         .add_usage(KeyUsage::Sign)
         .add_usage(KeyUsage::Certify);
+    // Shadow, not rebind: without crypto-refresh there is no v6() call,
+    // and a `mut` binding would trip -D warnings on the plain legs.
     #[cfg(feature = "crypto-refresh")]
-    {
-        b = b.v6();
-    }
+    let b = b.v6();
     b.build(ctx).expect("signing key (v6)")
 }
 
