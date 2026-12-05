@@ -282,12 +282,55 @@ jobs:
             target
           key: vendored-windows-gnu-${{ hashFiles('Cargo.lock', 'rnp-src/build.rs') }}
 
+      # Workaround for randombit/botan-rs#218 (botan-src 0.31300.1+ selects
+      # nmake on every Windows build by cfg(target_os = "windows"); nmake
+      # only exists inside a Visual Studio developer environment, and under
+      # MSYS2/UCRT64 Botan's configure.py emits a GNU Makefile nmake could
+      # not parse anyway). Build a tiny nmake.exe that translates nmake's
+      # args to GNU make's args and put it on PATH before botan-src's
+      # vendored build runs. Removed when the upstream fix ships.
+      - name: Build the nmake shim (workaround for botan-rs#218)
+        shell: msys2 {0}
+        run: |
+          set -euo pipefail
+          shimdir="$(cygpath "$RUNNER_TEMP")/nmake-shim"
+          mkdir -p "$shimdir"
+          gcc -O2 -o "$shimdir/nmake.exe" scripts/nmake-shim.c
+          cygpath -w "$shimdir" >> "$GITHUB_PATH"
+
       # Run inside the MSYS2 shell so PATH, CC, CXX all resolve to the
       # mingw gcc. rnp-src/build.rs's `gcc`/`g++`/`ar`/`make`/`nproc`
       # calls find MSYS2 binaries on PATH.
       - name: cargo test --features vendored (MSYS2 UCRT64)
         shell: msys2 {0}
         run: cargo test --features vendored --target x86_64-pc-windows-gnu --no-fail-fast
+
+      # Runs only when the leg fails: show what the vendored Botan build
+      # actually left behind (botan-rs#218 workaround diagnostics — cargo's
+      # failure replay truncates the build script's captured output, so the
+      # make/ar error lines are invisible without this). The re-run is the
+      # decisive probe: if a second `make libs` completes the lib, the
+      # first invocation did not run to completion inside the build script.
+      - name: Forensics on the vendored Botan build (failure only)
+        if: failure()
+        shell: msys2 {0}
+        run: |
+          set -x
+          make --version | head -2
+          ar --version | head -1
+          for bd in target/x86_64-pc-windows-gnu/debug/build/rnp-sys/*/out/botan-build; do
+            [ -d "$bd" ] || continue
+            echo "== $bd"; ls -la "$bd" | head -15
+            ls -la "$bd/build/obj/lib" 2>/dev/null | head -5
+            grep -nE "^LIBRARIES|^libs:|^all:" "$bd/Makefile" | head -5
+          done
+          src=$(ls -d target/x86_64-pc-windows-gnu/debug/build/rnp-sys/*/out/botan-src/*/ 2>/dev/null | head -1)
+          bd=$(ls -d target/x86_64-pc-windows-gnu/debug/build/rnp-sys/*/out/botan-build 2>/dev/null | head -1)
+          echo "src=$src bd=$bd"
+          if [ -n "$src" ] && [ -n "$bd" ]; then
+            ( cd "$src" && make -f "$bd/Makefile" libs ) 2>&1 | tail -25
+            ls -la "$bd"/botan-3.lib 2>&1
+          fi
 
   # ---------------------------------------------------------------------
   # Miri — run the unsafe-code paths (ffi_safe, callbacks, Drop impls)
