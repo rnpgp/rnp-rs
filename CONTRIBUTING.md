@@ -108,9 +108,9 @@ Pick a function from `include/rnp/rnp.h` (or the bindgen output at
 ## Bumping the vendored librnp
 
 The build compiles `RNP_REF` in `rnp-src/src/lib.rs` (a pinned commit of
-`rnpgp/rnp` `main` until a release tag exists, then the release tarball).
-The `vendor/rnp` submodule is the in-tree reference copy of the same
-commit and moves with it.
+`rnpgp/rnp` `main` until a release tag exists, then the tag). The
+`vendor/rnp` submodule is the in-tree reference copy of the same commit and
+moves with it.
 
 ```sh
 cd vendor/rnp

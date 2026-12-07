@@ -8,7 +8,7 @@
 //!
 //! [`build()`] downloads and compiles:
 //!
-//! - librnp, from the pinned source commit [`RNP_REF`] (OpenPGP implementation)
+//! - librnp, from the pinned source ref [`RNP_REF`] (OpenPGP implementation)
 //! - json-c 0.17 (JSON parsing; only needed by librnp releases older than 0.19.0)
 //! - zlib 1.3.1 (compression)
 //! - bzip2 1.0.8 (compression, with bz_internal_error fix)
@@ -34,31 +34,58 @@ use links::{CmakeDep, Deps, JSON_C, ZLIB};
 /// dependents ([`Installed::librnp_version`], `DEP_RNP_LIBRNP_VERSION`) and
 /// as used to select the pregenerated FFI bindings.
 ///
-/// [`RNP_REF`] is a commit on `main` past v0.18.1 and `v0.19.0` is not
-/// tagged yet, so the reported version is that release with a `-pre`
-/// suffix. At release time the pin is replaced by the `v0.19.0` release
-/// tarball and this string becomes `"0.19.0"` (regenerate the pregenerated
-/// bindings in the same change, they are keyed on this value).
+/// [`RNP_REF`] is a commit on `main` that carries the complete 0.19.0 API
+/// surface; `v0.19.0` is not tagged yet, so the reported version is that
+/// release with a `-pre` suffix. The pin may equally name a release tag
+/// (switching to `v0.19.0-rc.1` or `v0.19.0` is a one-line change of
+/// [`RNP_REF`]); the bindings stay keyed on this value while the public
+/// headers are unchanged, so the pregenerated file does not move until the
+/// final release renames it.
 pub const RNP_VERSION: &str = "0.19.0-pre";
 
-/// The librnp source commit every vendored build compiles — one pin for the
+/// The librnp source ref every vendored build compiles — one pin for the
 /// default, the `crypto-refresh` and the `pqc` flavors alike.
 ///
 /// Pinned to a specific commit for reproducible builds: `main` moves, and an
 /// unpinned ref means a fresh build gets whatever landed that day — including
 /// regressions nobody validated against this crate. The pinned clone is
 /// synced (fetch + hard checkout) on every build, and the flavor cache
-/// directory embeds the pin's short SHA, so bumping this constant
+/// directory embeds a slug of the pin, so bumping this constant
 /// automatically invalidates stale cached artifacts.
 ///
-/// The tree comes from git rather than a release tarball because no tarball
-/// exists for this commit yet, and GitHub's archive tarballs of a commit omit
-/// the `src/libsexpp` submodule librnp links.
+/// The ref may be a full commit SHA or a release tag (`v0.19.0-rc.1`,
+/// `v0.19.0`, ...); both work with the fetch/checkout below. The cache slug
+/// is the first 8 characters for a SHA and the sanitized tag otherwise (see
+/// [`rnp_ref_slug`]).
 ///
-/// To bump: update the SHA to the new upstream commit, run the vendored and
-/// the vendored+pqc builds (the CI jobs "vendored", "pqc + crypto-refresh"
-/// and "crypto-refresh" validate), ship.
-pub const RNP_REF: &str = "db6ec5ae32de2de551dfb512f8c18e4d5eb7603e";
+/// The tree comes from git rather than a release tarball because GitHub's
+/// archive tarballs of a commit omit the `src/libsexpp` submodule librnp
+/// links. A release tag is fetched the same way; at final release time the
+/// pin can stay on the tag.
+///
+/// To bump: update the ref to the new upstream commit or release tag, run the
+/// vendored and the vendored+pqc builds (the CI jobs "vendored",
+/// "pqc + crypto-refresh" and "crypto-refresh" validate), ship.
+pub const RNP_REF: &str = "e0583b6b07e82a76c5e7daa0e6d09f108f676e3f";
+
+/// Filesystem-safe slug of [`RNP_REF`], used in the per-flavor cache
+/// directory. A full 40-character commit SHA keeps the short (8-character)
+/// form that the cache layout has always used; anything else is treated as a
+/// tag and sanitized, so `v0.19.0-rc.1` and `v0.19.0` never share a cache.
+fn rnp_ref_slug() -> String {
+    ref_slug_for(RNP_REF)
+}
+
+fn ref_slug_for(rnp_ref: &str) -> String {
+    if rnp_ref.len() == 40 && rnp_ref.chars().all(|c| c.is_ascii_hexdigit()) {
+        rnp_ref[..8].to_string()
+    } else {
+        rnp_ref
+            .chars()
+            .map(|c| if c.is_ascii_alphanumeric() { c } else { '-' })
+            .collect()
+    }
+}
 
 const BZIP2_VERSION: &str = "1.0.8";
 
@@ -128,7 +155,7 @@ impl Flavor {
     }
 
     /// Install directory name under the build prefix. Keyed by the pinned
-    /// commit and the feature set — so two pins, or two flavors with
+    /// ref and the feature set — so two pins, or two flavors with
     /// different CMake options, never share a cached librnp.a / header set.
     pub fn cache_dir(self) -> String {
         let suffix = match self {
@@ -136,7 +163,7 @@ impl Flavor {
             Flavor::CryptoRefresh => "-crypto-refresh",
             Flavor::Pqc => "-pqc",
         };
-        format!("rnp-{}{suffix}", &RNP_REF[..8])
+        format!("rnp-{}{suffix}", rnp_ref_slug())
     }
 
     /// Whether this flavor's librnp needs json-c. No flavor does: librnp
@@ -816,10 +843,10 @@ fn build_bzip2_msvc(bzip2_src: &Path, prefix: &Path) {
 /// Check out the pinned librnp source tree ([`RNP_REF`]) — one source for
 /// every flavor.
 ///
-/// The tree comes from git, not a tarball: no release tarball exists for the
-/// pin yet, and GitHub's archive tarballs of a commit omit the
-/// `src/libsexpp` submodule librnp links. At release time this becomes a
-/// release-tarball download again, keyed on `RNP_VERSION`.
+/// The tree comes from git, not a tarball: GitHub's archive tarballs of a
+/// commit omit the `src/libsexpp` submodule librnp links. [`RNP_REF`] may be
+/// a commit SHA or a release tag; both are fetched and checked out with the
+/// same commands.
 fn prepare_librnp_source(src_dir: &Path) -> PathBuf {
     let rnp_src = src_dir.join("rnp-src");
     if !rnp_src.exists() {
@@ -840,14 +867,14 @@ fn prepare_librnp_source(src_dir: &Path) -> PathBuf {
             .args(["-C"])
             .arg(&rnp_src)
             .args(["fetch", "--depth", "1", "origin", RNP_REF]),
-        "git fetch pinned librnp commit",
+        "git fetch pinned librnp ref",
     );
     run(
         Command::new("git")
             .args(["-C"])
             .arg(&rnp_src)
             .args(["checkout", "--force", "--detach", RNP_REF]),
-        "git checkout pinned librnp commit",
+        "git checkout pinned librnp ref",
     );
     // libsexpp is a submodule of librnp and is linked into librnp.a.
     run(
@@ -1248,15 +1275,29 @@ mod flavor_tests {
 
     #[test]
     fn cache_dirs_embed_the_pin_and_the_flavor() {
-        // The cache dir embeds the pin's short SHA: bumping RNP_REF
+        // The cache dir embeds a slug of the pin: bumping RNP_REF
         // automatically invalidates cached artifacts from the old pin.
-        let sha = &RNP_REF[..8];
-        assert_eq!(Flavor::Default.cache_dir(), format!("rnp-{sha}"));
+        let slug = rnp_ref_slug();
+        assert_eq!(Flavor::Default.cache_dir(), format!("rnp-{slug}"));
         assert_eq!(
             Flavor::CryptoRefresh.cache_dir(),
-            format!("rnp-{sha}-crypto-refresh")
+            format!("rnp-{slug}-crypto-refresh")
         );
-        assert_eq!(Flavor::Pqc.cache_dir(), format!("rnp-{sha}-pqc"));
+        assert_eq!(Flavor::Pqc.cache_dir(), format!("rnp-{slug}-pqc"));
+    }
+
+    #[test]
+    fn ref_slug_keeps_a_sha_short_and_sanitizes_a_tag() {
+        // A full SHA keeps the historical 8-character cache key.
+        assert_eq!(
+            ref_slug_for("e0583b6b07e82a76c5e7daa0e6d09f108f676e3f"),
+            "e0583b6b"
+        );
+        // A tag is sanitized so it is a valid directory name and so
+        // v0.19.0-rc.1 and v0.19.0 never share a cache.
+        assert_eq!(ref_slug_for("v0.19.0-rc.1"), "v0-19-0-rc-1");
+        assert_eq!(ref_slug_for("v0.19.0"), "v0-19-0");
+        assert_ne!(ref_slug_for("v0.19.0-rc.1"), ref_slug_for("v0.19.0"));
     }
 
     fn os_env<'a>(pairs: &'a [(&'a str, &'a str)]) -> impl Fn(&str) -> Option<OsString> + use<'a> {
@@ -1352,11 +1393,19 @@ mod flavor_tests {
     }
 
     #[test]
-    fn pin_is_a_full_sha() {
-        // A short ref would make the fetch/checkout in
-        // prepare_librnp_source ambiguous and break the 8-char cache key.
-        assert_eq!(RNP_REF.len(), 40);
-        assert!(RNP_REF.chars().all(|c| c.is_ascii_hexdigit()));
+    fn pin_is_a_full_sha_or_a_release_tag() {
+        // A short SHA would make the fetch/checkout in
+        // prepare_librnp_source ambiguous; a release tag is accepted so
+        // moving to v0.19.0-rc.1 (or v0.19.0) is a one-line change.
+        let is_full_sha = RNP_REF.len() == 40 && RNP_REF.chars().all(|c| c.is_ascii_hexdigit());
+        let is_tag = RNP_REF.starts_with('v')
+            && RNP_REF
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || c == '.' || c == '-' || c == '_');
+        assert!(
+            is_full_sha || is_tag,
+            "RNP_REF must be a full commit SHA or a release tag, got {RNP_REF}"
+        );
     }
 
     #[test]
