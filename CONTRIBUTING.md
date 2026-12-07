@@ -37,7 +37,7 @@ src/                       Rust source
 tests/                     Integration tests (one file per concern)
 examples/                  Runnable example programs
 TODO.roadmap/              Per-phase TODO files (40 phases)
-vendor/rnp/                librnp C++ source (git submodule, --features vendored)
+vendor/rnp/                librnp C++ source at the pinned commit (git submodule; documentation reference — the vendored build checks out the same commit via rnp-src)
 build.rs                   Link-mode resolution + bindgen invocation
 wrapper.h                  bindgen input
 ```
@@ -58,16 +58,21 @@ Three configurations must stay green:
    ```sh
    cargo test
    ```
-2. **Vendored** — cmake-built librnp from `vendor/rnp/`.
+2. **Vendored** — rnp-src compiles the pinned librnp commit, Botan and the
+   compression libraries from source.
    ```sh
-   git submodule update --init --recursive
    cargo test --features vendored
    ```
-3. **PQC + crypto-refresh** — requires a Botan 3.6 built with PQC
-   modules (Xcode clang, not Homebrew LLVM — see
-   `TODO.roadmap/09-pqc.md`) and a librnp HEAD built with
-   `ENABLE_PQC=ON -DENABLE_CRYPTO_REFRESH=ON`. See
-   `TODO.roadmap/09-pqc.md` for the exact recipe.
+3. **crypto-refresh** — the same librnp with `ENABLE_CRYPTO_REFRESH=ON`.
+   ```sh
+   cargo test --features vendored,crypto-refresh
+   ```
+4. **PQC + crypto-refresh** — the same librnp with `ENABLE_PQC=ON` and
+   Botan's PQC modules enabled (`pqc` implies `crypto-refresh`). The first
+   build of each configuration compiles Botan, so expect ~40 min.
+   ```sh
+   cargo test --features vendored,pqc
+   ```
 
 ## Adding a new C function wrapper
 
@@ -100,18 +105,29 @@ Pick a function from `include/rnp/rnp.h` (or the bindgen output at
 4. Add to the CI matrix if the feature has runtime requirements.
 5. Document in `README.adoc` Cargo features table.
 
-## Bumping the vendored rnp submodule
+## Bumping the vendored librnp
+
+The build compiles `RNP_REF` in `rnp-src/src/lib.rs` (a pinned commit of
+`rnpgp/rnp` `main` until a release tag exists, then the release tarball).
+The `vendor/rnp` submodule is the in-tree reference copy of the same
+commit and moves with it.
 
 ```sh
 cd vendor/rnp
-git fetch --tags
-git checkout v0.X.Y                 # pick a release tag
+git fetch --tags origin
+git checkout v0.X.Y                 # or the pinned commit
 git submodule update --init --recursive
 cd ../..
 git add vendor/rnp
 git commit -m "vendor/rnp: bump to v0.X.Y"
+# then update RNP_REF (and RNP_VERSION) in rnp-src/src/lib.rs to match
 cargo test --features vendored      # confirm green
+cargo test --features vendored,pqc  # and the PQC leg
 ```
+
+Regenerate the pregenerated bindings when the librnp API surface changes
+(see `scripts/regenerate-bindings.sh`); `tests/ffi_parity.rs` fails until
+every newly declared function is wrapped or excluded.
 
 ## Filing issues
 

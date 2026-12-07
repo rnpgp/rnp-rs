@@ -16,12 +16,50 @@ use std::path::{Path, PathBuf};
 
 /// Functions consciously not wrapped, each with a reason.
 ///
-/// Coverage is currently complete, so the list is empty. Add an entry only
-/// with a justification that will still make sense a year from now
-/// (e.g. "deprecated upstream since 0.17", "superseded by the JSON API").
-/// An entry becomes stale — and the hygiene test below fails — once the
-/// function is wrapped.
+/// Add an entry only with a justification that will still make sense a year
+/// from now (e.g. "equivalent to a builder method", "added in librnp 0.19.0
+/// and not wrapped yet"). An entry becomes stale — and the hygiene test
+/// below fails — once the function is wrapped, or once the pinned librnp
+/// stops declaring it.
 const EXCLUDED: &[(&str, &str)] = &[
+    // Added in librnp 0.19.0 (the pinned source). Not wrapped yet; the
+    // audit fails here if one of them disappears from the pinned headers.
+    (
+        "rnp_backup_archive_create",
+        "added in librnp 0.19.0; key backup archives are not wrapped yet",
+    ),
+    (
+        "rnp_backup_archive_load",
+        "added in librnp 0.19.0; key backup archives are not wrapped yet",
+    ),
+    (
+        "rnp_entropy_decode_human_readable",
+        "added in librnp 0.19.0; human-readable entropy is not wrapped yet",
+    ),
+    (
+        "rnp_entropy_encode_human_readable",
+        "added in librnp 0.19.0; human-readable entropy is not wrapped yet",
+    ),
+    (
+        "rnp_entropy_encoding_validate",
+        "added in librnp 0.19.0; human-readable entropy is not wrapped yet",
+    ),
+    (
+        "rnp_get_security_rule_at",
+        "added in librnp 0.19.0; security-rule enumeration is not wrapped yet",
+    ),
+    (
+        "rnp_get_security_rule_count",
+        "added in librnp 0.19.0; security-rule enumeration is not wrapped yet",
+    ),
+    (
+        "rnp_is_fips_mode_enabled",
+        "added in librnp 0.19.0; FIPS mode needs the OpenSSL backend",
+    ),
+    (
+        "rnp_key_protect_ex",
+        "added in librnp 0.19.0; Key::protect covers the 0.18.1 signature",
+    ),
     // KeyBuilder defers every setter to build time and replays its own
     // vectors, so clearing a vector is exactly the C-side clear; calling
     // these on the builder's op would be a no-op by construction.
@@ -41,37 +79,54 @@ const EXCLUDED: &[(&str, &str)] = &[
         "rnp_op_generate_clear_usage",
         "equivalent: KeyBuilder::clear_usage clears the local vector",
     ),
-    // Present in the 0.18.1 headers, removed on main. The pqc/crypto-refresh
-    // features compile librnp from HEAD, where these symbols no longer
-    // exist, so wrappers for them cannot be compiled for that flavor.
-    // SLH-DSA parameter sets are selected via the SLH-DSA-SHA2-* algorithm
-    // names instead.
     (
-        "rnp_key_sphincsplus_get_param",
-        "removed on librnp main; 0.18.1-only experimental surface",
+        "rnp_op_verify_set_output_limit",
+        "added in librnp 0.19.0; verification output limits are not wrapped yet",
     ),
     (
-        "rnp_op_generate_set_sphincsplus_param",
-        "removed on librnp main; 0.18.1-only experimental surface",
+        "rnp_uid_get_photo",
+        "added in librnp 0.19.0; photo user identifiers are not wrapped yet",
     ),
 ];
 
-/// First `bindings-*.rs` under `rnp-sys/bindings/` (the filename carries
-/// the librnp version, so don't hardcode it). `None` outside the repo.
+/// The `bindings-<librnp-version>.rs` that `rnp-sys` actually uses, i.e. the
+/// one its build script selects pregenerated bindings by. Parsing the
+/// version out of `rnp-sys/build.rs` keeps this audit on the file the
+/// vendored build links against, even when an older generated file is still
+/// in the directory. `None` outside the repo.
 fn bindings_file() -> Option<PathBuf> {
-    let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../rnp-sys/bindings");
-    let mut files: Vec<PathBuf> = fs::read_dir(&dir)
-        .ok()?
-        .filter_map(|e| e.ok().map(|e| e.path()))
-        .filter(|p| {
-            p.file_name()
-                .and_then(|n| n.to_str())
-                .map(|n| n.starts_with("bindings-") && n.ends_with(".rs"))
-                .unwrap_or(false)
-        })
-        .collect();
-    files.sort();
-    files.into_iter().next()
+    let build_script = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../rnp-sys/build.rs");
+    let source = fs::read_to_string(build_script).ok()?;
+    let marker = "const PREGENERATED_LIBRNP_VERSION: &str = \"";
+    let version = source
+        .split_once(marker)
+        .map(|(_, rest)| rest)
+        .and_then(|rest| rest.split_once('"'))
+        .map(|(version, _)| version);
+    let version = match version {
+        Some(v) => v.to_string(),
+        None => {
+            // No pinned version in the build script: fall back to the first
+            // generated file so the audit still runs.
+            let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../rnp-sys/bindings");
+            let mut files: Vec<PathBuf> = fs::read_dir(&dir)
+                .ok()?
+                .filter_map(|e| e.ok().map(|e| e.path()))
+                .filter(|p| {
+                    p.file_name()
+                        .and_then(|n| n.to_str())
+                        .map(|n| n.starts_with("bindings-") && n.ends_with(".rs"))
+                        .unwrap_or(false)
+                })
+                .collect();
+            files.sort();
+            return files.into_iter().next();
+        }
+    };
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../rnp-sys/bindings")
+        .join(format!("bindings-{version}.rs"));
+    path.exists().then_some(path)
 }
 
 fn declared_functions(bindings: &Path) -> Vec<String> {

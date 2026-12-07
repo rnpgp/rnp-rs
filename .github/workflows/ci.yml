@@ -64,11 +64,11 @@ jobs:
         if: startsWith(matrix.os, 'ubuntu')
         run: |
           sudo apt-get update
-          sudo apt-get install -y cmake build-essential python3 curl
+          sudo apt-get install -y cmake build-essential python3 curl git
 
       - name: Install build deps (macOS)
         if: startsWith(matrix.os, 'macos')
-        run: brew install cmake python3
+        run: brew install cmake python3 git
 
       - uses: actions/cache@v6
         with:
@@ -76,7 +76,7 @@ jobs:
             ~/.cargo/registry
             ~/.cargo/git
             target
-          key: system-${{ matrix.os }}-${{ hashFiles('Cargo.lock', 'rnp-src/build.rs') }}
+          key: system-${{ matrix.os }}-${{ hashFiles('Cargo.lock', 'rnp-src/Cargo.toml', 'rnp-src/src/*.rs', 'rnp-sys/Cargo.toml', 'rnp-sys/build.rs') }}
 
       - name: cargo fmt --check
         run: cargo fmt --all -- --check
@@ -108,7 +108,7 @@ jobs:
       - name: Install build deps
         run: |
           sudo apt-get update
-          sudo apt-get install -y cmake build-essential python3 curl
+          sudo apt-get install -y cmake build-essential python3 curl git
 
       - name: cargo build (MSRV)
         run: cargo build --all-targets --features vendored
@@ -117,8 +117,8 @@ jobs:
         run: cargo test --features vendored --no-fail-fast
 
   # ---------------------------------------------------------------------
-  # Vendored build — rnp-src crate compiles librnp + Botan + json-c +
-  # zlib + bzip2 from source. No system librnp or Botan needed.
+  # Vendored build — rnp-src crate compiles librnp (pinned rnp commit) +
+  # Botan + zlib + bzip2 from source. No system librnp or Botan needed.
   # ---------------------------------------------------------------------
   vendored:
     name: vendored (${{ matrix.os }})
@@ -133,19 +133,19 @@ jobs:
 
       - uses: dtolnay/rust-toolchain@stable
 
-      # rnp-src builds json-c, zlib, bzip2 from source too, but we
-      # still need cmake + a C/C++ toolchain. Botan is built from source
-      # by botan-src transitively, so we do NOT install libbotan-* here.
+      # rnp-src builds zlib and bzip2 from source too, so only cmake, a
+      # C/C++ toolchain and git (for the pinned librnp checkout) are needed
+      # here. Botan is built from source by botan-src transitively, so we do
+      # NOT install libbotan-* either.
       - name: Install build deps (macOS)
         if: startsWith(matrix.os, 'macos')
-        run: brew install json-c zlib bzip2 cmake
+        run: brew install cmake python3 git
 
       - name: Install build deps (Linux)
         if: startsWith(matrix.os, 'ubuntu')
         run: |
           sudo apt-get update
-          sudo apt-get install -y libjson-c-dev zlib1g-dev libbz2-dev cmake \
-            build-essential python3 curl
+          sudo apt-get install -y cmake build-essential python3 curl git
 
       - uses: actions/cache@v6
         with:
@@ -153,31 +153,39 @@ jobs:
             ~/.cargo/registry
             ~/.cargo/git
             target
-          key: vendored-${{ matrix.os }}-${{ hashFiles('Cargo.lock', 'rnp-src/build.rs') }}
+          key: vendored-${{ matrix.os }}-${{ hashFiles('Cargo.lock', 'rnp-src/Cargo.toml', 'rnp-src/src/*.rs', 'rnp-sys/Cargo.toml', 'rnp-sys/build.rs') }}
 
       - name: cargo test --features vendored
         run: cargo test --features vendored --no-fail-fast
 
   # ---------------------------------------------------------------------
-  # PQC build — build Botan 3.6 + librnp HEAD with ENABLE_PQC=ON.
+  # crypto-refresh and PQC builds — the same pinned librnp source as the
+  # vendored job, with ENABLE_CRYPTO_REFRESH=ON and, for the pqc leg,
+  # ENABLE_PQC=ON. Botan is built from source by botan-src with the PQC
+  # modules enabled for the pqc leg. Both legs are separate libraries (the
+  # flavor decides the CMake options), so both need their own run.
   # ---------------------------------------------------------------------
   pqc:
-    name: pqc + crypto-refresh
+    name: ${{ matrix.name }}
     needs: typos
     runs-on: ubuntu-22.04
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: crypto-refresh
+            features: vendored,crypto-refresh
+          - name: pqc + crypto-refresh
+            features: vendored,pqc
     steps:
       - uses: actions/checkout@v7
 
       - uses: dtolnay/rust-toolchain@stable
 
-      # rnp-src + botan-src-compat (3.7.1) build Botan + librnp from
-      # source when pqc + crypto-refresh are on. Older Botan is needed
-      # because librnp 0.18.1 references EC_Group / EC_Point by value,
-      # which Botan 3.11+ made opaque (PIMPL).
       - name: Install build deps
         run: |
           sudo apt-get update
-          sudo apt-get install -y cmake build-essential python3 curl
+          sudo apt-get install -y cmake build-essential python3 curl git
 
       - uses: actions/cache@v6
         with:
@@ -185,10 +193,10 @@ jobs:
             ~/.cargo/registry
             ~/.cargo/git
             target
-          key: pqc-vendored-${{ hashFiles('Cargo.lock', 'rnp-src/build.rs') }}
+          key: ${{ matrix.name }}-${{ hashFiles('Cargo.lock', 'rnp-src/Cargo.toml', 'rnp-src/src/*.rs', 'rnp-sys/Cargo.toml', 'rnp-sys/build.rs') }}
 
-      - name: cargo test --features vendored,pqc,crypto-refresh
-        run: cargo test --features vendored,pqc,crypto-refresh --no-fail-fast
+      - name: cargo test --features ${{ matrix.features }}
+        run: cargo test --features ${{ matrix.features }} --no-fail-fast
 
   # ---------------------------------------------------------------------
   # cargo-deny: license and security advisory checks.
@@ -220,7 +228,7 @@ jobs:
       - name: Install build deps
         run: |
           sudo apt-get update
-          sudo apt-get install -y cmake build-essential python3 curl
+          sudo apt-get install -y cmake build-essential python3 curl git
 
       - name: Install cargo-semver-checks
         run: cargo install cargo-semver-checks --locked
@@ -230,9 +238,9 @@ jobs:
 
   # ---------------------------------------------------------------------
   # Windows build — uses MSYS2 UCRT64 toolchain (same approach as
-  # librnp's own CI). rnp-src builds librnp + Botan + json-c + zlib +
-  # bzip2 from source via gcc inside MSYS2; this avoids the missing
-  # `getopt.h` issue that breaks MSVC builds of librnp 0.18.1.
+  # librnp's own CI). rnp-src builds librnp + Botan + zlib + bzip2 from
+  # source via gcc inside MSYS2; this avoids the missing `getopt.h` issue
+  # that breaks MSVC builds of librnp.
   # ---------------------------------------------------------------------
   windows:
     name: windows (MSYS2 UCRT64 + vendored)
@@ -264,6 +272,7 @@ jobs:
             base-devel
             tar
             curl
+            git
             patch
             mingw-w64-ucrt-x86_64-gcc
             mingw-w64-ucrt-x86_64-cmake
@@ -280,7 +289,23 @@ jobs:
             ~/.cargo/registry
             ~/.cargo/git
             target
-          key: vendored-windows-gnu-${{ hashFiles('Cargo.lock', 'rnp-src/build.rs') }}
+          key: vendored-windows-gnu-${{ hashFiles('Cargo.lock', 'rnp-src/Cargo.toml', 'rnp-src/src/*.rs', 'rnp-sys/Cargo.toml', 'rnp-sys/build.rs') }}
+
+      # Workaround for randombit/botan-rs#218 (botan-src 0.31300.1+ selects
+      # nmake on every Windows build by cfg(target_os = "windows"); nmake
+      # only exists inside a Visual Studio developer environment, and under
+      # MSYS2/UCRT64 Botan's configure.py emits a GNU Makefile nmake could
+      # not parse anyway). Build a tiny nmake.exe that translates nmake's
+      # args to GNU make's args and put it on PATH before botan-src's
+      # vendored build runs. Removed when the upstream fix ships.
+      - name: Build the nmake shim (workaround for botan-rs#218)
+        shell: msys2 {0}
+        run: |
+          set -euo pipefail
+          shimdir="$(cygpath "$RUNNER_TEMP")/nmake-shim"
+          mkdir -p "$shimdir"
+          gcc -O2 -o "$shimdir/nmake.exe" scripts/nmake-shim.c
+          cygpath -w "$shimdir" >> "$GITHUB_PATH"
 
       # Workaround for randombit/botan-rs#218 (botan-src 0.31300.1+ selects
       # nmake on every Windows build by cfg(target_os = "windows"); nmake

@@ -31,7 +31,7 @@ use super::SubkeyBuilder;
 ///     .unwrap();
 /// ```
 pub struct KeyBuilder {
-    pub(crate) alg: Algorithm,
+    pub(crate) alg_str: String,
     pub(crate) bits: Option<u32>,
     pub(crate) hash: Option<Hash>,
     pub(crate) dsa_qbits: Option<u32>,
@@ -52,8 +52,16 @@ pub struct KeyBuilder {
 
 impl KeyBuilder {
     pub fn new(alg: Algorithm) -> Self {
+        Self::new_str(alg.as_str())
+    }
+
+    /// Create a primary-key builder from a raw algorithm name string.
+    /// The typed mirror of [`SubkeyBuilder::new_str`](super::SubkeyBuilder::new_str):
+    /// use it for algorithms outside the [`Algorithm`] enum, such as the
+    /// PQC composites (prefer [`Self::new_pqc`] for those).
+    pub fn new_str(alg: &str) -> Self {
         KeyBuilder {
-            alg,
+            alg_str: alg.to_string(),
             bits: None,
             hash: None,
             dsa_qbits: None,
@@ -71,6 +79,18 @@ impl KeyBuilder {
             #[cfg(feature = "crypto-refresh")]
             v6: false,
         }
+    }
+
+    /// Create a primary-key builder for a PQC composite algorithm, e.g. an
+    /// `ML-DSA-87+ED448` primary key. Requires the `pqc` Cargo feature and
+    /// a librnp built with `ENABLE_PQC=ON`.
+    ///
+    /// Composite keys are version 6 (RFC 9580) keys: pair this with
+    /// [`Self::v6`], which the `pqc` feature makes available by implying
+    /// `crypto-refresh`.
+    #[cfg(feature = "pqc")]
+    pub fn new_pqc(alg: PqcAlgorithm) -> Self {
+        Self::new_str(alg.as_str())
     }
 
     pub fn bits(mut self, n: u32) -> Self {
@@ -214,20 +234,20 @@ impl KeyBuilder {
     /// Requires the `pqc` Cargo feature.
     #[cfg(feature = "pqc")]
     pub fn add_pqc_encryption_subkey(self, alg: PqcAlgorithm) -> Self {
-        self.add_subkey(SubkeyBuilder::new_str(alg.as_str()).add_usage(KeyUsage::EncryptComms))
+        self.add_subkey(SubkeyBuilder::new_pqc(alg).add_usage(KeyUsage::EncryptComms))
     }
 
     /// Add a PQC signing subkey (e.g. ML-DSA-65+ED25519).
     /// Requires the `pqc` Cargo feature.
     #[cfg(feature = "pqc")]
     pub fn add_pqc_signing_subkey(self, alg: PqcAlgorithm) -> Self {
-        self.add_subkey(SubkeyBuilder::new_str(alg.as_str()).add_usage(KeyUsage::Sign))
+        self.add_subkey(SubkeyBuilder::new_pqc(alg).add_usage(KeyUsage::Sign))
     }
 
     /// Execute the generation. The returned [`Key`] borrows `ctx` for its
     /// lifetime (matching the rest of the crate's lifetime discipline).
     pub fn build<'ctx>(self, ctx: &'ctx Context) -> Result<Key<'ctx>> {
-        let alg_c = CString::new(self.alg.as_str()).unwrap();
+        let alg_c = CString::new(self.alg_str.as_str()).unwrap();
         let mut op: ffi::rnp_op_generate_t = ptr::null_mut();
         unsafe {
             check(ffi::rnp_op_generate_create(

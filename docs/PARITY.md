@@ -4,7 +4,9 @@
 function. Parity is measured at three levels:
 
 1. **declared** — functions with `RNP_API` linkage in
-   `vendor/rnp/include/rnp/rnp.h` (the vendored, pinned librnp version);
+   `vendor/rnp/include/rnp/rnp.h` (the vendored, pinned librnp version,
+   currently the `rnpgp/rnp` commit `rnp-src` builds, reported as
+   0.19.0-pre);
 2. **bound** — functions present in the pregenerated `rnp-sys` bindings
    (`rnp-sys/bindings/bindings-<version>.rs`);
 3. **exercised** — functions with at least one safe call site in this
@@ -12,17 +14,21 @@ function. Parity is measured at three levels:
 
 ## Current status
 
-Against **librnp 0.18.1**:
+Against the pinned librnp source, a commit of `rnpgp/rnp` `main` past
+v0.18.1 and reported as 0.19.0-pre:
 
 | Level      | Count |
 |------------|-------|
-| declared   | 293   |
-| bound      | 293   |
-| exercised  | 287   |
-| excluded (documented below) | 6 |
+| declared   | 303   |
+| bound      | 303   |
+| exercised  | 288   |
+| excluded (documented below) | 15 |
 
-Every function is accounted for: 287 have a safe call site, 6 are
-consciously excluded with reasons. Callback *typedefs*
+Every function is accounted for: 288 have a safe call site, 15 are
+consciously excluded with reasons (4 documented equivalents and the 11
+functions 0.19.0 adds, which are not wrapped yet). 0.19.0 also removed the
+two 0.18.1-only experimental SLH-DSA functions, so their exclusion entries
+are gone with them. Callback *typedefs*
 (`rnp_input_reader_t`, `rnp_input_closer_t`, `rnp_output_writer_t`,
 `rnp_output_closer_t`) are implemented as C thunks in
 `src/ops/io/stream.rs`, not counted as functions.
@@ -46,8 +52,22 @@ consciously excluded with reasons. Callback *typedefs*
 | `rnp_op_generate_clear_pref_hashes` | Same: `KeyBuilder::clear_pref_hash`. |
 | `rnp_op_generate_clear_pref_ciphers` | Same: `KeyBuilder::clear_pref_cipher`. |
 | `rnp_op_generate_clear_pref_compression` | Same: `KeyBuilder::clear_pref_compression`. |
-| `rnp_key_sphincsplus_get_param` | Removed on librnp main; exists only in 0.18.1's experimental PQC surface. The `pqc`/`crypto-refresh` features compile librnp from HEAD, where the symbol no longer exists, so a wrapper could not be built for that flavor. SLH-DSA parameter sets are chosen via the `SLH-DSA-SHA2-*` algorithm names. |
-| `rnp_op_generate_set_sphincsplus_param` | Same as above. |
+| `rnp_backup_archive_create` | Added in 0.19.0. Key backup archives are not wrapped yet. |
+| `rnp_backup_archive_load` | Added in 0.19.0. Key backup archives are not wrapped yet. |
+| `rnp_entropy_decode_human_readable` | Added in 0.19.0. Human-readable entropy is not wrapped yet. |
+| `rnp_entropy_encode_human_readable` | Added in 0.19.0. Human-readable entropy is not wrapped yet. |
+| `rnp_entropy_encoding_validate` | Added in 0.19.0. Human-readable entropy is not wrapped yet. |
+| `rnp_get_security_rule_at` | Added in 0.19.0. Security-rule enumeration is not wrapped yet. |
+| `rnp_get_security_rule_count` | Added in 0.19.0. Security-rule enumeration is not wrapped yet. |
+| `rnp_is_fips_mode_enabled` | Added in 0.19.0. FIPS mode needs the OpenSSL backend, which the vendored Botan build does not provide. |
+| `rnp_key_protect_ex` | Added in 0.19.0. `Key::protect` covers the 0.18.1 signature. |
+| `rnp_op_verify_set_output_limit` | Added in 0.19.0. Verification output limits are not wrapped yet. |
+| `rnp_uid_get_photo` | Added in 0.19.0. Photo user identifiers are not wrapped yet. |
+
+`rnp_key_sphincsplus_get_param` and `rnp_op_generate_set_sphincsplus_param`
+existed only in 0.18.1's experimental PQC surface and are gone from the
+pinned source (SLH-DSA parameter sets are chosen by algorithm name,
+`SLH-DSA-SHAKE-128f` and friends).
 
 ## Where to find each C function in Rust
 

@@ -187,8 +187,8 @@ Status snapshot (full detail in the per-phase TODO files):
   BigInt operations.** See `TODO.roadmap/09-pqc.md` for the exact build
   commands.
 - **Phase 10 — Vendored build.** Done. `vendored` Cargo feature drives a
-  real CMake build of librnp from `vendor/rnp/` (git submodule pinned to
-  v0.18.1). Statically links `librnp.a` + `libsexpp.a` plus the system
+  real CMake build of librnp from the pinned rnp commit (`RNP_REF` in
+  `rnp-src/src/lib.rs`; `vendor/rnp/` is the same commit as a submodule). Statically links `librnp.a` + `libsexpp.a` plus the system
   Botan/JSON-C/zlib/bzip2 discovered at build time. All 46 default tests
   pass under `--features vendored`.
 - **Phase 11 — UID signatures.** Done. `Uid::signature_at/signatures/

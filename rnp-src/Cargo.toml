@@ -11,29 +11,31 @@ homepage = "https://github.com/rnpgp/rnp-rs"
 
 [features]
 default = []
-# Build librnp with ENABLE_PQC=ON and Botan with PQC modules enabled.
-# PQC + crypto-refresh code paths in librnp 0.18.1 are incompatible with
-# Botan 3.12's opaque EC_Group/EC_Point API; when this feature is on,
-# rnp-src clones librnp HEAD (which has the fixes) instead of using the
-# 0.18.1 release tarball.
+# Build librnp with ENABLE_PQC=ON and Botan with the PQC modules enabled.
+# The composite algorithms (ML-KEM, ML-DSA, SLH-DSA) need the RFC 9580
+# crypto-refresh, so this implies `crypto-refresh`.
 pqc = ["crypto-refresh"]
-# Build librnp with ENABLE_CRYPTO_REFRESH=ON. Same HEAD-vs-0.18.1
-# reasoning as `pqc`.
+# Build librnp with ENABLE_CRYPTO_REFRESH=ON (RFC 9580: v6 keys and
+# signatures, AEAD-protected v2 SEIPD, Argon2 key protection).
+# Every feature compiles the same pinned librnp source (RNP_REF in
+# src/lib.rs); the features only add CMake options.
 crypto-refresh = []
 
 [dependencies]
-# Botan 3.14.1 (0.31401.0). The short-RSA-MPI decrypt failure Botan's
-# strict-length checks expose in librnp 0.18.1 (rnpgp/rnp#2465, rnp-rs#79)
-# is backported via patches/rsa-short-mpi-botan-3.13.patch — that patch is
-# scoped to the vendored 0.18.1 librnp tree (rnp main already carries the
-# upstream fix, rnpgp/rnp@82283888), so it stays valid across the Botan
-# bump; the Head flavor needs no patch.
+# Botan 3.14.1 (0.31401.0), the recommended pin for librnp 0.19.0: it has
+# the ML-DSA private key encoding of RFC 9881, and 3.14 fixed the secp521r1
+# defect of 3.13 that librnp's ML-KEM-1024+ECDH-P521 and ML-DSA-87+ECDSA-P521
+# composites exercise. 3.10.0 is the oldest Botan with the PQC modules.
+# The short-RSA-MPI decrypt failure that Botan 3.13's strict-length checks
+# exposed in librnp 0.18.1 (rnpgp/rnp#2465, rnp-rs#79) is fixed upstream
+# (rnpgp/rnp@82283888), so the pinned librnp tree needs no backport patch.
 # Pinned exactly (not >=): botan-src 0.31300.1+ selects nmake by
 # cfg(target_os = "windows"), but nmake only exists inside a VS developer
 # environment — under windows-gnu/MSYS2 (UCRT64) configure emits a GNU
 # Makefile and make is the tool that exists, so the vendored Windows leg
-# depends on the upstream fix (randombit/botan-rs#218: select by
-# target_env) shipping in a released botan-src.
+# builds the nmake shim in scripts/nmake-shim.c until the upstream fix
+# (randombit/botan-rs#218: select by target_env) ships in a released
+# botan-src.
 botan-src = "=0.31401.0"
 # Pure-Rust HTTP + tarball extraction so we don't depend on the system
 # having curl + tar in PATH (Windows runners don't always have curl).

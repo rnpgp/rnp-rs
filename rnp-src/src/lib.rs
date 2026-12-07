@@ -8,8 +8,8 @@
 //!
 //! [`build()`] downloads and compiles:
 //!
-//! - librnp 0.18.1 (OpenPGP implementation), or HEAD under `pqc`/`crypto-refresh`
-//! - json-c 0.17 (JSON parsing, required by librnp)
+//! - librnp, from the pinned source commit [`RNP_REF`] (OpenPGP implementation)
+//! - json-c 0.17 (JSON parsing; only needed by librnp releases older than 0.19.0)
 //! - zlib 1.3.1 (compression)
 //! - bzip2 1.0.8 (compression, with bz_internal_error fix)
 //!
@@ -30,25 +30,35 @@ use std::process::Command;
 use config::BuildConfig;
 use links::{CmakeDep, Deps, JSON_C, ZLIB};
 
-/// librnp version this crate compiles by default (release tarball).
-pub const RNP_VERSION: &str = "0.18.1";
-
-/// When `pqc` or `crypto-refresh` Cargo feature is on, rnp-src builds
-/// librnp from upstream `main` instead of the 0.18.1 release tarball.
-/// librnp 0.18.1 has EC_Group/EC_Point code paths (gated behind
-/// ENABLE_PQC=ON / ENABLE_CRYPTO_REFRESH=ON) that are incompatible with
-/// Botan 3.12's opaque (PIMPL) types; `main` has the fixes.
+/// The librnp release the pinned source tree belongs to, as reported to
+/// dependents ([`Installed::librnp_version`], `DEP_RNP_LIBRNP_VERSION`) and
+/// as used to select the pregenerated FFI bindings.
 ///
-/// Pinned to a specific commit for reproducible builds: `main` moves, and
-/// an unpinned ref means a fresh build gets whatever landed that day —
-/// including regressions nobody validated against this crate. The pinned
-/// clone is synced (fetch + hard checkout) on every build, and the flavor
-/// cache directory embeds the pin's short SHA, so bumping this constant
+/// [`RNP_REF`] is a commit on `main` past v0.18.1 and `v0.19.0` is not
+/// tagged yet, so the reported version is that release with a `-pre`
+/// suffix. At release time the pin is replaced by the `v0.19.0` release
+/// tarball and this string becomes `"0.19.0"` (regenerate the pregenerated
+/// bindings in the same change, they are keyed on this value).
+pub const RNP_VERSION: &str = "0.19.0-pre";
+
+/// The librnp source commit every vendored build compiles — one pin for the
+/// default, the `crypto-refresh` and the `pqc` flavors alike.
+///
+/// Pinned to a specific commit for reproducible builds: `main` moves, and an
+/// unpinned ref means a fresh build gets whatever landed that day — including
+/// regressions nobody validated against this crate. The pinned clone is
+/// synced (fetch + hard checkout) on every build, and the flavor cache
+/// directory embeds the pin's short SHA, so bumping this constant
 /// automatically invalidates stale cached artifacts.
 ///
-/// To bump: update the SHA to the new upstream tip, run the
-/// vendored+pqc build (CI job "pqc + crypto-refresh" validates), ship.
-const RNP_HEAD_REF: &str = "4c7055483e9b59bde8f1b80e391954a4e2cfaa5c";
+/// The tree comes from git rather than a release tarball because no tarball
+/// exists for this commit yet, and GitHub's archive tarballs of a commit omit
+/// the `src/libsexpp` submodule librnp links.
+///
+/// To bump: update the SHA to the new upstream commit, run the vendored and
+/// the vendored+pqc builds (the CI jobs "vendored", "pqc + crypto-refresh"
+/// and "crypto-refresh" validate), ship.
+pub const RNP_REF: &str = "db6ec5ae32de2de551dfb512f8c18e4d5eb7603e";
 
 const BZIP2_VERSION: &str = "1.0.8";
 
@@ -67,75 +77,99 @@ fn bzip2_tarball_candidates() -> Vec<String> {
 }
 
 // ---------------------------------------------------------------------
-// Flavor — the single source of truth for "which librnp is this build?".
+// Flavor — the single source of truth for "which librnp configuration is
+// this build?".
 //
 // Historically the flavor lived in three hand-agreed places (cfg-gated
 // source choice, hand-written install-prefix string, reported version
 // string); when they disagreed, cached artifacts from one flavor were
 // served to another (the stale-PQC-cache and unpatched-cache bugs). The
 // enum makes the disagreement impossible: every downstream decision —
-// cache directory, reported version, source preparation — is derived
-// here, in one match.
+// cache directory, reported version, CMake options — is derived here, in
+// one match.
 // ---------------------------------------------------------------------
 
-/// Which librnp source a vendored build compiles, plus its backport
-/// revision. Derived once from the crate's Cargo features; every
-/// flavor-dependent decision is derived from the value, never from the
-/// features again.
+/// Which librnp configuration a vendored build compiles. Derived once from
+/// the crate's Cargo features; every flavor-dependent decision is derived
+/// from the value, never from the features again.
+///
+/// Every flavor compiles the same pinned source tree ([`RNP_REF`]); they
+/// differ only in the CMake options they pass, and therefore in the library
+/// they produce.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Flavor {
-    /// The 0.18.1 release tarball with backport level 1 applied (the
-    /// short-RSA-MPI padding fix for Botan 3.13,
-    /// `patches/rsa-short-mpi-botan-3.13.patch`).
-    Release0181B1,
-    /// librnp HEAD (`RNP_HEAD_REF`) for the PQC / crypto-refresh flavors;
-    /// its API surface drifts, so callers fall back to runtime bindgen.
-    Head,
+    /// The pinned librnp with `ENABLE_PQC=OFF` and `ENABLE_CRYPTO_REFRESH=OFF`:
+    /// classical OpenPGP (v4 keys and signatures), which is what the 0.18.x
+    /// releases shipped. Both options are passed explicitly because librnp
+    /// 0.19.0 turns the crypto-refresh on by default — the crate's feature
+    /// set, not librnp's default, decides.
+    Default,
+    /// The pinned librnp with `ENABLE_CRYPTO_REFRESH=ON`: the RFC 9580
+    /// crypto-refresh (v6 keys and signatures, AEAD-protected v2 SEIPD,
+    /// Argon2 key protection).
+    CryptoRefresh,
+    /// The pinned librnp with `ENABLE_PQC=ON` and `ENABLE_CRYPTO_REFRESH=ON`:
+    /// the ML-KEM, ML-DSA and SLH-DSA composites on top of the
+    /// crypto-refresh. Botan is built with the matching modules.
+    Pqc,
 }
 
 impl Flavor {
     /// Resolve the flavor from this crate's Cargo features. The one place
     /// `cfg!` is consulted for flavor purposes.
     pub fn from_features() -> Self {
-        if cfg!(feature = "pqc") || cfg!(feature = "crypto-refresh") {
-            Flavor::Head
+        if cfg!(feature = "pqc") {
+            Flavor::Pqc
+        } else if cfg!(feature = "crypto-refresh") {
+            Flavor::CryptoRefresh
         } else {
-            Flavor::Release0181B1
+            Flavor::Default
         }
     }
 
-    /// Install directory name under the build prefix. Keyed by source,
-    /// backport level, and (for HEAD) the exact pinned commit — so two
-    /// flavors, two patch levels, or two pins never share a cached
-    /// librnp.a / header set.
+    /// Install directory name under the build prefix. Keyed by the pinned
+    /// commit and the feature set — so two pins, or two flavors with
+    /// different CMake options, never share a cached librnp.a / header set.
     pub fn cache_dir(self) -> String {
-        match self {
-            Flavor::Release0181B1 => "rnp-0.18.1-b1".to_string(),
-            Flavor::Head => format!("rnp-head-{}", &RNP_HEAD_REF[..8]),
-        }
+        let suffix = match self {
+            Flavor::Default => "",
+            Flavor::CryptoRefresh => "-crypto-refresh",
+            Flavor::Pqc => "-pqc",
+        };
+        format!("rnp-{}{suffix}", &RNP_REF[..8])
     }
 
-    /// Whether this flavor's librnp needs json-c. librnp `main` vendored
-    /// nlohmann/json as a single header (upstream 4f5c4e6e, "Remove
-    /// json-c mentions from the codebase") and no longer links json-c;
-    /// the 0.18.1 release tarball still requires it.
+    /// Whether this flavor's librnp needs json-c. No flavor does: librnp
+    /// vendors nlohmann/json as a single header since upstream 4f5c4e6e
+    /// ("Remove json-c mentions from the codebase") and the pinned tree is
+    /// past that commit. The method stays because the dependent derives its
+    /// link directives from it (rnp-sys links `advapi32` for json-c on
+    /// Windows), and a flavor building a pre-0.19.0 release would need it
+    /// again.
     pub fn needs_json_c(self) -> bool {
-        matches!(self, Flavor::Release0181B1)
+        match self {
+            Flavor::Default | Flavor::CryptoRefresh | Flavor::Pqc => false,
+        }
     }
 
     /// Version string reported in [`Installed::librnp_version`]. Drives
-    /// pregenerated-bindings selection in dependents: `"head"` always
-    /// means "API surface drifts, bind at runtime".
+    /// pregenerated-bindings selection in dependents: the value names the
+    /// API surface the shipped `bindings-<version>.rs` file was generated
+    /// against.
     pub fn librnp_version(self) -> &'static str {
-        match self {
-            Flavor::Release0181B1 => RNP_VERSION,
-            Flavor::Head => "head",
-        }
+        RNP_VERSION
     }
 
-    /// Whether this flavor builds from the moving HEAD ref.
-    pub fn is_head(self) -> bool {
-        matches!(self, Flavor::Head)
+    /// Whether librnp is compiled with post-quantum cryptography
+    /// (`ENABLE_PQC=ON`).
+    pub fn pqc(self) -> bool {
+        matches!(self, Flavor::Pqc)
+    }
+
+    /// Whether librnp is compiled with the RFC 9580 crypto-refresh
+    /// (`ENABLE_CRYPTO_REFRESH=ON`).
+    pub fn crypto_refresh(self) -> bool {
+        !matches!(self, Flavor::Default)
     }
 }
 
@@ -178,14 +212,14 @@ pub fn build_with(config: BuildConfig) -> Installed {
     eprintln!("rnp-src: building Botan via botan-src crate...");
     let botan_prefix = build_botan(&prefix);
 
-    // One flavor value decides everything below: which deps are built,
-    // the cache directory (keyed by source + backport level + pin), the
-    // reported version, and which source tree is prepared.
+    // One flavor value decides everything below: which deps are built, the
+    // cache directory (keyed by the pin + the flavor), the reported
+    // version, and the CMake options librnp is configured with.
     let flavor = Flavor::from_features();
 
     // --- 2/3. cmake-based deps (json-c, zlib) ---
-    // json-c is only needed by the 0.18.1 release tarball; librnp main
-    // vendors nlohmann/json (see Flavor::needs_json_c).
+    // json-c is only needed by librnp releases older than 0.19.0; the
+    // pinned tree vendors nlohmann/json (see Flavor::needs_json_c).
     let jsonc_prefix = prefix.join("json-c");
     if flavor.needs_json_c()
         && !jsonc_prefix
@@ -267,7 +301,8 @@ pub struct Installed {
     pub lib_dir: PathBuf,
     /// Directory containing `rnp/rnp.h` and friends.
     pub include_dir: PathBuf,
-    /// `"0.18.1"` or `"head"` — which librnp source was built.
+    /// The release the built librnp belongs to ([`RNP_VERSION`]), as
+    /// reported to dependents and used to select pregenerated bindings.
     pub librnp_version: String,
     /// Which flavor was built; lets dependents derive flavor-dependent
     /// decisions (e.g. whether json-c is linked) from the same value.
@@ -778,67 +813,20 @@ fn build_bzip2_msvc(bzip2_src: &Path, prefix: &Path) {
 // librnp — the final consumer of all deps above.
 // ---------------------------------------------------------------------
 
-/// Download + extract the librnp release tarball (default path), then
-/// apply the backport patches it needs.
-fn prepare_librnp_release(src_dir: &Path) -> PathBuf {
-    let rnp_src = src_dir.join(format!("rnp-v{RNP_VERSION}"));
-    if !rnp_src.exists() {
-        let url = format!(
-            "https://github.com/rnpgp/rnp/releases/download/v{RNP_VERSION}/rnp-v{RNP_VERSION}.tar.gz"
-        );
-        download_and_extract(&[url], src_dir);
-    }
-    apply_backports(&rnp_src);
-    rnp_src
-}
-
-/// Apply `patches/*.patch` (format-patch style) to an extracted release
-/// tree. Idempotent via a stamp file, so a cached extraction from before a
-/// patch was added still gets patched (the paired install-prefix rename in
-/// [`build`] then forces a rebuild of librnp itself).
-fn apply_backports(rnp_src: &Path) {
-    const STAMP: &str = ".rnp-backports-b1";
-    if rnp_src.join(STAMP).exists() {
-        return;
-    }
-    let patch = include_str!("../patches/rsa-short-mpi-botan-3.13.patch");
-    let status = Command::new("patch")
-        .args(["-p1", "--batch", "--forward"])
-        .current_dir(rnp_src)
-        .stdin(std::process::Stdio::piped())
-        .spawn()
-        .and_then(|mut child| {
-            use std::io::Write;
-            child
-                .stdin
-                .as_mut()
-                .expect("piped stdin")
-                .write_all(patch.as_bytes())?;
-            child.wait()
-        });
-    match status {
-        Ok(st) if st.success() => {}
-        Ok(st) => panic!(
-            "rnp-src: backport patch failed with {st};              the extracted librnp {RNP_VERSION} tree may be partially patched"
-        ),
-        Err(e) => panic!(
-            "rnp-src: failed to run `patch` (required to apply librnp backports): {e}.              Install patch (e.g. pacman -S patch on MSYS2, apt-get install patch on Debian)"
-        ),
-    }
-    fs::write(rnp_src.join(STAMP), b"applied\n").expect("write backport stamp");
-    eprintln!("rnp-src: applied backport: pad short RSA MPIs (Botan 3.13, rnpgp/rnp#2465)");
-}
-
-/// Clone librnp HEAD (or the pinned ref) for PQC/crypto-refresh builds.
-/// librnp 0.18.1's PQC + crypto-refresh code paths don't compile against
-/// Botan 3.12+; HEAD has the fix.
-fn prepare_librnp_head(src_dir: &Path) -> PathBuf {
-    let rnp_src = src_dir.join("rnp-head");
+/// Check out the pinned librnp source tree ([`RNP_REF`]) — one source for
+/// every flavor.
+///
+/// The tree comes from git, not a tarball: no release tarball exists for the
+/// pin yet, and GitHub's archive tarballs of a commit omit the
+/// `src/libsexpp` submodule librnp links. At release time this becomes a
+/// release-tarball download again, keyed on `RNP_VERSION`.
+fn prepare_librnp_source(src_dir: &Path) -> PathBuf {
+    let rnp_src = src_dir.join("rnp-src");
     if !rnp_src.exists() {
         eprintln!("rnp-src: cloning librnp (shallow)...");
         run(
             Command::new("git")
-                .args(["clone", "--depth", "1", "--recurse-submodules"])
+                .args(["clone", "--depth", "1", "--no-checkout"])
                 .arg("https://github.com/rnpgp/rnp.git")
                 .arg(&rnp_src),
             "git clone librnp",
@@ -846,28 +834,22 @@ fn prepare_librnp_head(src_dir: &Path) -> PathBuf {
     }
 
     // Sync the clone to the pin on every build — a cached clone from an
-    // earlier pin must not keep serving stale source. `--force` discards
-    // the Botan-include patch modifications, which are re-applied below
-    // (the patcher is idempotent, so a no-op on already-patched trees).
+    // earlier pin must not keep serving stale source.
     run(
-        Command::new("git").args(["-C"]).arg(&rnp_src).args([
-            "fetch",
-            "--depth",
-            "1",
-            "origin",
-            RNP_HEAD_REF,
-        ]),
+        Command::new("git")
+            .args(["-C"])
+            .arg(&rnp_src)
+            .args(["fetch", "--depth", "1", "origin", RNP_REF]),
         "git fetch pinned librnp commit",
     );
     run(
-        Command::new("git").args(["-C"]).arg(&rnp_src).args([
-            "checkout",
-            "--force",
-            "--detach",
-            RNP_HEAD_REF,
-        ]),
+        Command::new("git")
+            .args(["-C"])
+            .arg(&rnp_src)
+            .args(["checkout", "--force", "--detach", RNP_REF]),
         "git checkout pinned librnp commit",
     );
+    // libsexpp is a submodule of librnp and is linked into librnp.a.
     run(
         Command::new("git")
             .args(["-C"])
@@ -884,112 +866,16 @@ fn prepare_librnp_head(src_dir: &Path) -> PathBuf {
         ]),
         "git submodule update",
     );
-
-    // Local compatibility patches. Botan 3.11+ made several types opaque
-    // (PIMPL): EC_Group, EC_Point, BigInt, EC_AffinePoint. Code that
-    // references these types by name needs to #include the corresponding
-    // header explicitly — older Botan headers transitively pulled them in
-    // via ecdh.h, so librnp source doesn't always include them. Scan the
-    // crypto source tree and inject any missing includes. Idempotent.
-    patch_librnp_botan_includes(&rnp_src);
-    eprintln!("rnp-src: librnp HEAD synced to {RNP_HEAD_REF}");
+    eprintln!("rnp-src: librnp source at {RNP_REF}");
 
     rnp_src
 }
 
-/// For each `.cpp`/`.hpp` under librnp's `src/lib/crypto/`, check whether
-/// it references one of the Botan types whose header became opaque in
-/// Botan 3.11+ (and thus needs an explicit `#include`). If the file uses
-/// the type but doesn't include the header, inject the include right
-/// after the first existing `#include "botan/...` line.
-///
-/// Idempotent: re-running on an already-patched tree is a no-op.
-fn patch_librnp_botan_includes(rnp_src: &Path) {
-    /// (Botan type prefix, header to include)
-    ///
-    /// Botan 3.11+ made several types opaque (PIMPL). The headers below
-    /// are correct for Botan 3.12; if a type moves between headers in a
-    /// future release, this table needs updating.
-    const TYPE_HEADER_PAIRS: &[(&str, &str)] = &[
-        ("Botan::EC_Group", "botan/ec_group.h"),
-        // EC_Point is declared inside ec_group.h, not its own header.
-        ("Botan::EC_AffinePoint", "botan/ec_apoint.h"),
-        ("Botan::BigInt", "botan/bigint.h"),
-        ("Botan::ECDH_PrivateKey", "botan/ecdh.h"),
-        ("Botan::ECDSA_PrivateKey", "botan/ecdsa.h"),
-        ("Botan::Ed25519_PrivateKey", "botan/ed25519.h"),
-        ("Botan::Ed448_PrivateKey", "botan/ed448.h"),
-        ("Botan::X25519_PrivateKey", "botan/x25519.h"),
-        ("Botan::X448_PrivateKey", "botan/x448.h"),
-    ];
-
-    let crypto_dir = rnp_src.join("src/lib/crypto");
-    let mut files: Vec<PathBuf> = Vec::new();
-    collect_files(&crypto_dir, &["cpp", "hpp", "h"], &mut files);
-
-    for file in files {
-        let Ok(content) = fs::read_to_string(&file) else {
-            continue;
-        };
-        let mut patched = content.clone();
-        let mut changed = false;
-        for (type_prefix, header) in TYPE_HEADER_PAIRS {
-            let include_line = format!("#include <{header}>");
-            if patched.contains(include_line.as_str()) {
-                continue;
-            }
-            if !patched.contains(type_prefix) {
-                continue;
-            }
-            // Inject the include right after the first existing botan include,
-            // or after the file's first #include if no botan include exists yet.
-            let needle = "#include <botan/";
-            if let Some(idx) = patched.find(needle) {
-                let line_end = patched[idx..]
-                    .find('\n')
-                    .map(|n| idx + n + 1)
-                    .unwrap_or(patched.len());
-                patched.insert_str(line_end, &format!("{include_line}\n"));
-            } else if let Some(idx) = patched.find("#include") {
-                let line_end = patched[idx..]
-                    .find('\n')
-                    .map(|n| idx + n + 1)
-                    .unwrap_or(patched.len());
-                patched.insert_str(line_end, &format!("{include_line}\n"));
-            }
-            changed = true;
-        }
-        if changed {
-            fs::write(&file, patched)
-                .unwrap_or_else(|e| panic!("rnp-src: failed to patch {}: {e}", file.display()));
-        }
-    }
-}
-
-fn collect_files(dir: &Path, extensions: &[&str], out: &mut Vec<PathBuf>) {
-    let Ok(entries) = fs::read_dir(dir) else {
-        return;
-    };
-    for entry in entries.flatten() {
-        let path = entry.path();
-        if path.is_dir() {
-            collect_files(&path, extensions, out);
-        } else if let Some(ext) = path.extension().and_then(|e| e.to_str())
-            && extensions.contains(&ext)
-        {
-            out.push(path);
-        }
-    }
-}
-
 fn build_librnp(src_dir: &Path, prefix: &Path, deps: &Deps, botan_prefix: &Path) {
-    // Which source tree: the release tarball (+ backports) or HEAD —
-    // derived from the flavor, not re-derived from cfg!.
-    let rnp_src = if Flavor::from_features().is_head() {
-        prepare_librnp_head(src_dir)
-    } else {
-        prepare_librnp_release(src_dir)
-    };
+    // One source tree for every flavor; the flavor only decides the CMake
+    // options below.
+    let flavor = Flavor::from_features();
+    let rnp_src = prepare_librnp_source(src_dir);
 
     let (cc, cxx) = librnp_compilers();
 
@@ -1091,15 +977,22 @@ fn build_librnp(src_dir: &Path, prefix: &Path, deps: &Deps, botan_prefix: &Path)
         ]);
     }
 
-    // Optional upstream features: surface as Cargo features on rnp-src so
-    // rnp-rs can flip them without changing the build pipeline.
-    if cfg!(feature = "pqc") {
+    // librnp's PQC and crypto-refresh switches, derived from the flavor.
+    // Both are passed explicitly for every flavor: librnp 0.19.0 turns the
+    // crypto-refresh on by default, so leaving it out would silently give
+    // the default flavor v6 keys and signatures while the crate's own
+    // `cfg(feature = "crypto-refresh")` expectations say otherwise.
+    if flavor.pqc() {
         eprintln!("rnp-src: building librnp with ENABLE_PQC=ON");
         cmake_args.push("-DENABLE_PQC=ON".to_string());
+    } else {
+        cmake_args.push("-DENABLE_PQC=OFF".to_string());
     }
-    if cfg!(feature = "crypto-refresh") {
+    if flavor.crypto_refresh() {
         eprintln!("rnp-src: building librnp with ENABLE_CRYPTO_REFRESH=ON");
         cmake_args.push("-DENABLE_CRYPTO_REFRESH=ON".to_string());
+    } else {
+        cmake_args.push("-DENABLE_CRYPTO_REFRESH=OFF".to_string());
     }
 
     if cfg!(target_os = "macos") {
@@ -1329,26 +1222,41 @@ mod flavor_tests {
     use std::collections::HashMap;
 
     #[test]
-    fn release_flavor_names_its_cache_and_version() {
-        let f = Flavor::Release0181B1;
-        assert_eq!(f.cache_dir(), "rnp-0.18.1-b1");
+    fn default_flavor_disables_pqc_and_the_crypto_refresh() {
+        let f = Flavor::Default;
+        assert!(!f.pqc());
+        assert!(!f.crypto_refresh());
         assert_eq!(f.librnp_version(), RNP_VERSION);
-        assert!(!f.is_head());
-        assert!(f.needs_json_c(), "0.18.1 tarball links json-c");
+        assert!(!f.needs_json_c(), "librnp vendors nlohmann/json");
     }
 
     #[test]
-    fn head_flavor_reports_head_and_pins_its_cache() {
-        let f = Flavor::Head;
-        assert_eq!(f.librnp_version(), "head");
-        assert!(f.is_head());
-        // The cache dir embeds the pin's short SHA: bumping RNP_HEAD_REF
+    fn crypto_refresh_flavor_enables_only_the_crypto_refresh() {
+        let f = Flavor::CryptoRefresh;
+        assert!(!f.pqc());
+        assert!(f.crypto_refresh());
+        assert_eq!(f.librnp_version(), RNP_VERSION);
+    }
+
+    #[test]
+    fn pqc_flavor_enables_pqc_and_the_crypto_refresh() {
+        let f = Flavor::Pqc;
+        assert!(f.pqc());
+        assert!(f.crypto_refresh(), "PQC composites need the crypto-refresh");
+        assert_eq!(f.librnp_version(), RNP_VERSION);
+    }
+
+    #[test]
+    fn cache_dirs_embed_the_pin_and_the_flavor() {
+        // The cache dir embeds the pin's short SHA: bumping RNP_REF
         // automatically invalidates cached artifacts from the old pin.
-        assert_eq!(f.cache_dir(), format!("rnp-head-{}", &RNP_HEAD_REF[..8]));
-        assert!(
-            !f.needs_json_c(),
-            "librnp main vendors nlohmann/json; no json-c"
+        let sha = &RNP_REF[..8];
+        assert_eq!(Flavor::Default.cache_dir(), format!("rnp-{sha}"));
+        assert_eq!(
+            Flavor::CryptoRefresh.cache_dir(),
+            format!("rnp-{sha}-crypto-refresh")
         );
+        assert_eq!(Flavor::Pqc.cache_dir(), format!("rnp-{sha}-pqc"));
     }
 
     fn os_env<'a>(pairs: &'a [(&'a str, &'a str)]) -> impl Fn(&str) -> Option<OsString> + use<'a> {
@@ -1411,26 +1319,44 @@ mod flavor_tests {
     #[test]
     fn cache_dirs_never_collide_across_flavors() {
         // Two flavors sharing a cache dir is the stale-artifact bug class
-        // this enum exists to prevent.
-        let dirs = [Flavor::Release0181B1.cache_dir(), Flavor::Head.cache_dir()];
-        assert_ne!(dirs[0], dirs[1]);
+        // this enum exists to prevent. `crypto-refresh` and `pqc` produce
+        // different libraries from the same source, so they need separate
+        // cache dirs too.
+        let dirs = [
+            Flavor::Default.cache_dir(),
+            Flavor::CryptoRefresh.cache_dir(),
+            Flavor::Pqc.cache_dir(),
+        ];
+        for (i, a) in dirs.iter().enumerate() {
+            for (j, b) in dirs.iter().enumerate() {
+                if i != j {
+                    assert_ne!(a, b, "flavors {i} and {j} share a cache dir");
+                }
+            }
+        }
     }
 
     #[test]
     fn from_features_matches_the_compiled_flavor() {
-        // Under a default build this must be the release flavor; under
-        // pqc/crypto-refresh it must be HEAD. The cfg! consult and the
-        // enum are the same decision made once.
-        let expect_head = cfg!(feature = "pqc") || cfg!(feature = "crypto-refresh");
-        assert_eq!(Flavor::from_features().is_head(), expect_head);
+        // Under a default build this must be the default flavor; under
+        // crypto-refresh the refresh flavor; under pqc the PQC flavor. The
+        // cfg! consult and the enum are the same decision made once.
+        let expect = if cfg!(feature = "pqc") {
+            Flavor::Pqc
+        } else if cfg!(feature = "crypto-refresh") {
+            Flavor::CryptoRefresh
+        } else {
+            Flavor::Default
+        };
+        assert_eq!(Flavor::from_features(), expect);
     }
 
     #[test]
-    fn head_pin_is_a_full_sha() {
+    fn pin_is_a_full_sha() {
         // A short ref would make the fetch/checkout in
-        // prepare_librnp_head ambiguous and break the 8-char cache key.
-        assert_eq!(RNP_HEAD_REF.len(), 40);
-        assert!(RNP_HEAD_REF.chars().all(|c| c.is_ascii_hexdigit()));
+        // prepare_librnp_source ambiguous and break the 8-char cache key.
+        assert_eq!(RNP_REF.len(), 40);
+        assert!(RNP_REF.chars().all(|c| c.is_ascii_hexdigit()));
     }
 
     #[test]

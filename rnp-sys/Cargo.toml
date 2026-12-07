@@ -31,16 +31,15 @@ rustdoc-args = ["--cfg", "docsrs"]
 
 [features]
 default = []
-# Compile librnp + Botan + json-c + zlib + bzip2 from source via the
-# rnp-src crate (build-time library) and statically link. Fully
-# self-contained — no system librnp/Botan needed. First build takes
-# ~10 min; cached in OUT_DIR after that. Requires: C/C++ compiler,
-# cmake, python3.
+# Compile librnp + Botan + zlib + bzip2 from source via the rnp-src
+# crate (build-time library) and statically link. Fully self-contained —
+# no system librnp/Botan needed. First build takes ~40 min; cached in
+# OUT_DIR after that. Requires: C/C++ compiler, cmake, python3, git.
 vendored = ["dep:rnp-src"]
-# Build with ENABLE_PQC=ON — forwards to rnp-src, which also switches to
-# librnp HEAD (0.18.1's PQC paths don't compile against Botan 3.12+).
+# Build with ENABLE_PQC=ON — forwards to rnp-src. Implies `crypto-refresh`
+# (the PQC composites are part of the RFC 9580 crypto-refresh).
 pqc = ["crypto-refresh", "rnp-src?/pqc"]
-# Build with ENABLE_CRYPTO_REFRESH=ON — same HEAD switch as `pqc`.
+# Build with ENABLE_CRYPTO_REFRESH=ON — forwards to rnp-src.
 crypto-refresh = ["rnp-src?/crypto-refresh"]
 # Diagnostic: pull in botan-sys so its links metadata becomes visible to
 # this build script. When another crate in the graph enables
