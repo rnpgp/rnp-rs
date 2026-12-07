@@ -228,7 +228,7 @@ jobs:
   commit:
     name: Commit prebuilt libs
     needs: build
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-22.04
     if: always()
     permissions:
       contents: write
