@@ -9,6 +9,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Bump the vendored Botan to 3.14.1 (botan-src =0.31401.0): picks up the AutoSeeded_RNG clear() -> randomize() fix (3.7.0-3.13.0 affected) and the scrypt 32-bit V-buffer overflow fix; the pqc feature now implies crypto-refresh
+
+### Other
+
+- Sync the librnp HEAD flavor to rnpgp/rnp 4c705548
+
+### Fixed
+
 - Honor CC/CXX for the librnp cmake build (rnp-rs#120) by @[object]
 
 ### Fixed
