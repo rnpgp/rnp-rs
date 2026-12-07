@@ -24,7 +24,7 @@ jobs:
   # ---------------------------------------------------------------------
   release-plz:
     name: release-plz
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-22.04
     steps:
       - uses: actions/checkout@v7
         with:
@@ -99,7 +99,7 @@ jobs:
   publish-manual:
     name: Manual publish (tag-driven)
     if: startsWith(github.ref, 'refs/tags/v')
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-22.04
     steps:
       - uses: actions/checkout@v7
         with:
