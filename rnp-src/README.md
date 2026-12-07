@@ -42,10 +42,11 @@ rnp = { version = "0.1", features = ["vendored"] }
 | `pqc` | Builds librnp with `ENABLE_PQC=ON` and Botan with the PQC modules (ML-KEM, ML-DSA, SLH-DSA). Implies `crypto-refresh`. |
 | `crypto-refresh` | Builds librnp with `ENABLE_CRYPTO_REFRESH=ON` (RFC 9580: v6 keys and signatures, AEAD v2 SEIPD, Argon2). |
 
-Every feature combo compiles the **same pinned librnp commit** — `RNP_REF`
-in `src/lib.rs`, a commit of `rnpgp/rnp` `main` past v0.18.1, replaced by
-the `v0.19.0` release tarball at release time. The features only add CMake
-options, and both options are always passed explicitly:
+Every feature combo compiles the **same pinned librnp ref** — `RNP_REF`
+in `src/lib.rs`, a commit of `rnpgp/rnp` `main` (the pin accepts a release
+tag too, so switching to `v0.19.0-rc.1` or `v0.19.0` is a one-line change).
+The features only add CMake options, and both options are always passed
+explicitly:
 
 | Flavor | librnp configuration |
 |---|---|
