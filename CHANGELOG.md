@@ -12,6 +12,10 @@ are the detailed audit trail for each feature area.
 
 ### Other
 
+- Release 0.1.20: consume rnp-src 0.3.9 (librnp pin `e0583b6b`, which carries the post-quantum v6 keygen and composite export/reload fixes of rnpgp/rnp#2615); the rnp#2613 composite export round-trip probes are un-ignored and run against the fixed librnp
+
+### Other
+
 - Release 0.1.19: the vendored build consumes rnp-src 0.3.8 (Botan 3.13.0 -> 3.14.1 via botan-src =0.31401.0, with the AutoSeeded_RNG clear() -> randomize() and scrypt 32-bit V-buffer overflow fixes); rnp-sys requires rnp-src 0.3.8 for its from-source build
 
 ### Other

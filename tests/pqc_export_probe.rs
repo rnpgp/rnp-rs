@@ -1,12 +1,13 @@
 //! Probe: composite-carrying key export round-trips (tebako#1187
 //! upstream evidence).
 //!
-//! Variants A/B/D reproduce **rnpgp/rnp#2613**: a key carrying a
+//! Variants A/B/D cover **rnpgp/rnp#2613**: a key carrying a
 //! composite ML-DSA-65+ED25519 subkey exports bytes its own loader
-//! refuses (`Bad format`), on the previous HEAD pin (470695b9) and on
-//! main (4c705548). They are `#[ignore]`d — unignore when the upstream
-//! fix lands. Variant C is the classical-only control and stays active;
-//! it must never fail (a failure there is a genuine regression).
+//! previously refused (`Bad format`) on the earlier HEAD pins
+//! (470695b9, 4c705548). The upstream fix (rnpgp/rnp#2615) is in the
+//! pinned librnp (e0583b6b), so all variants are active. Variant C is
+//! the classical-only control; it must never fail (a failure there is
+//! a genuine regression).
 
 #![cfg(all(feature = "pqc", feature = "crypto-refresh"))]
 
@@ -76,7 +77,6 @@ fn variant_c_classical_only_control() {
 }
 
 #[test]
-#[ignore = "rnpgp/rnp#2613: composite-carrying key exports do not round-trip (Bad format on reload); unignore when the upstream fix lands"]
 fn variant_a_pure_json_mint() {
     if !librnp_supports_pqc() {
         eprintln!("skipped: librnp lacks ENABLE_PQC");
@@ -119,7 +119,6 @@ fn variant_a_pure_json_mint() {
 }
 
 #[test]
-#[ignore = "rnpgp/rnp#2613: composite-carrying key exports do not round-trip (Bad format on reload); unignore when the upstream fix lands"]
 fn variant_b_json_mint_plus_classical_attach() {
     if !librnp_supports_pqc() {
         eprintln!("skipped: librnp lacks ENABLE_PQC");
@@ -179,7 +178,6 @@ fn variant_b_json_mint_plus_classical_attach() {
 }
 
 #[test]
-#[ignore = "rnpgp/rnp#2613: composite-carrying key exports do not round-trip (Bad format on reload); unignore when the upstream fix lands"]
 fn variant_d_binary_export_and_packet_dump() {
     if !librnp_supports_pqc() {
         eprintln!("skipped: librnp lacks ENABLE_PQC");
