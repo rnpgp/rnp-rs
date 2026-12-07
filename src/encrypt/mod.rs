@@ -49,8 +49,12 @@ impl std::ops::BitOr for EncryptFlags {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum AeadType {
+    /// AES-OCB (AEAD algorithm 1).
     Ocb,
+    /// AES-EAX (AEAD algorithm 2).
     Eax,
+    /// AES-GCM (AEAD algorithm 3). Added in librnp 0.19.0; requires a
+    /// backend that provides AES-GCM.
     Gcm,
 }
 
