@@ -307,6 +307,22 @@ jobs:
           gcc -O2 -o "$shimdir/nmake.exe" scripts/nmake-shim.c
           cygpath -w "$shimdir" >> "$GITHUB_PATH"
 
+      # Workaround for randombit/botan-rs#218 (botan-src 0.31300.1+ selects
+      # nmake on every Windows build by cfg(target_os = "windows"); nmake
+      # only exists inside a Visual Studio developer environment, and under
+      # MSYS2/UCRT64 Botan's configure.py emits a GNU Makefile nmake could
+      # not parse anyway). Build a tiny nmake.exe that translates nmake's
+      # args to GNU make's args and put it on PATH before botan-src's
+      # vendored build runs. Removed when the upstream fix ships.
+      - name: Build the nmake shim (workaround for botan-rs#218)
+        shell: msys2 {0}
+        run: |
+          set -euo pipefail
+          shimdir="$(cygpath "$RUNNER_TEMP")/nmake-shim"
+          mkdir -p "$shimdir"
+          gcc -O2 -o "$shimdir/nmake.exe" scripts/nmake-shim.c
+          cygpath -w "$shimdir" >> "$GITHUB_PATH"
+
       # Run inside the MSYS2 shell so PATH, CC, CXX all resolve to the
       # mingw gcc. rnp-src/build.rs's `gcc`/`g++`/`ar`/`make`/`nproc`
       # calls find MSYS2 binaries on PATH.
