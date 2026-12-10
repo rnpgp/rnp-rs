@@ -210,31 +210,74 @@ jobs:
       - uses: EmbarkStudios/cargo-deny-action@v2
 
   # ---------------------------------------------------------------------
-  # cargo-semver-checks: catch breaking API changes against the
-  # previous tag (gated on a tag existing; skipped on first release).
+  # cargo-semver-checks: REQUIRED gate — fails the job on breaking API
+  # changes (major/minor violations) against the latest version published
+  # to crates.io.
+  #
+  # rustdoc JSON generation runs rnp-sys's build script; setting DOCS_RS=1
+  # selects its pregenerated-bindings fast path (no librnp discovery, no
+  # link), so this job needs no librnp build and stays fast. feature-group
+  # is pinned to default-features so the heavy `vendored` build never
+  # runs here; the pqc/crypto-refresh API surface is additive and checked
+  # by docs.rs (all-features) instead.
   # ---------------------------------------------------------------------
   semver:
     name: cargo-semver-checks
     needs: typos
     runs-on: ubuntu-22.04
+    env:
+      DOCS_RS: "1"
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: obi1kenobi/cargo-semver-checks-action@v2
+        with:
+          feature-group: default-features
+          verbose: false
+
+  # ---------------------------------------------------------------------
+  # Coverage — llvm-cov + Codecov upload. Non-blocking (continue-on-error)
+  # until a CODECOV_TOKEN secret is configured and a coverage ratchet is
+  # decided; see #137.
+  # ---------------------------------------------------------------------
+  coverage:
+    name: coverage (llvm-cov + codecov)
+    needs: typos
+    runs-on: ubuntu-22.04
     continue-on-error: true
     steps:
       - uses: actions/checkout@v7
-        with:
-          fetch-depth: 0
 
       - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: llvm-tools-preview
 
       - name: Install build deps
         run: |
           sudo apt-get update
           sudo apt-get install -y cmake build-essential python3 curl git
 
-      - name: Install cargo-semver-checks
-        run: cargo install cargo-semver-checks --locked
+      - uses: actions/cache@v6
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: coverage-${{ hashFiles('Cargo.lock', 'rnp-src/Cargo.toml', 'rnp-src/src/*.rs', 'rnp-sys/Cargo.toml', 'rnp-sys/build.rs') }}
 
-      - name: cargo semver-checks
-        run: cargo semver-checks check-release 2>&1 || true
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-llvm-cov
+
+      - name: cargo llvm-cov
+        run: cargo llvm-cov --features vendored --no-fail-fast --lcov --output-path lcov.info
+
+      # Tokenless upload works for public repos (rate-limited); add a
+      # CODECOV_TOKEN secret for guaranteed, attributed uploads.
+      - uses: codecov/codecov-action@v5
+        with:
+          files: lcov.info
+          fail_ci_if_error: false
 
   # ---------------------------------------------------------------------
   # Windows build — uses MSYS2 UCRT64 toolchain (same approach as

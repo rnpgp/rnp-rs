@@ -98,7 +98,7 @@
 //! | Feature | Description |
 //! |---------|-------------|
 //! | `vendored` | Compile librnp + Botan + zlib + bzip2 from source via the `rnp-src` crate and statically link the result. |
-//! | `pqc` | Expose the PQC composites of librnp 0.19.0 ([`PqcAlgorithm`], `KeyBuilder::new_pqc`, `Encryptor::prefer_pqc_enc_subkey`) and build librnp with `ENABLE_PQC=ON`. Implies `crypto-refresh`. |
+//! | `pqc` | Expose the PQC composites of librnp 0.19.0 (`PqcAlgorithm`, `KeyBuilder::new_pqc`, `Encryptor::prefer_pqc_enc_subkey`) and build librnp with `ENABLE_PQC=ON`. Implies `crypto-refresh`. |
 //! | `crypto-refresh` | Expose v6 keys, crypto-refresh algorithms, and v6 PKESK/SKESK. Builds librnp with `ENABLE_CRYPTO_REFRESH=ON`. |
 //! | `logging` | Gate `Context::set_log_fd` / `set_log_file`. |
 //!

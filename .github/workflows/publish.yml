@@ -1,3 +1,8 @@
+# Release path status (rnpgp/rnp-rs#137, cargo-dist evaluation 2026-12):
+# NOT managed by cargo-dist — dist v0.34.0 cannot publish this workspace
+# (library-only: "no distable binaries"; crates.io trusted publishing is
+# also tied to this workflow filename on the crates.io side). This path
+# stays authoritative until the owner decides otherwise.
 # Named after the file deliberately: crates.io trusted publishing matches
 # the OIDC `workflow` claim (which GitHub sets to this name:) against the
 # workflow *filename* configured on crates.io. With name: != filename the

@@ -1,3 +1,11 @@
+# Release path status (rnpgp/rnp-rs#137, cargo-dist evaluation 2026-12):
+# this workflow is NOT managed by cargo-dist. dist v0.34.0 was evaluated
+# for the one-tag release path and is blocked for this workspace — it is
+# library-only (dist refuses with "no distable binaries"), dist builds
+# cannot provision librnp, and dist's GitHub CI backend only writes a
+# file named release.yml. This path stays authoritative until the owner
+# decides otherwise (e.g. if the crate gains an installable binary or
+# dist ships library-announce support).
 name: Release
 
 permissions:
