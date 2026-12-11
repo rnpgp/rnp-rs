@@ -35,7 +35,8 @@ impl SubkeyBuilder {
     /// Create a subkey builder from a raw algorithm name string.
     /// Use this for algorithms not in the [`Algorithm`] enum (e.g.
     /// PQC composite algorithms under the `pqc` feature, for which
-    /// [`Self::new_pqc`] is the typed form).
+    #[cfg_attr(feature = "pqc", doc = "[`Self::new_pqc`] is the typed form).")]
+    #[cfg_attr(not(feature = "pqc"), doc = "`Self::new_pqc` is the typed form).")]
     pub fn new_str(alg: &str) -> Self {
         SubkeyBuilder {
             alg_str: alg.to_string(),
