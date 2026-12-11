@@ -50,7 +50,6 @@ rnp-sys = { version = "0.1", path = "rnp-sys" }
 [dev-dependencies]
 proptest = "1"
 criterion = "0.8"
-sequoia-openpgp = { version = "2", default-features = false, features = ["crypto-rust", "compression-deflate", "allow-experimental-crypto", "allow-variable-time-crypto"] }
 rnp-sexp = "0.1"
 
 [[bench]]
@@ -81,8 +80,6 @@ pqc = ["crypto-refresh", "rnp-sys/pqc"]
 crypto-refresh = ["rnp-sys/crypto-refresh"]
 # Enable `Context::set_log_fd` / `set_log_file`.
 logging = []
-# Pull in sequoia-openpgp for cross-validation tests.
-cross-validation = []
 
 [lib]
 name = "rnp"
