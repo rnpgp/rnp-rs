@@ -2,7 +2,7 @@
 name = "rnp-src"
 version = "0.3.9"
 edition = "2024"
-rust-version = "1.88"
+rust-version = "1.89"
 authors = ["Ribose Inc. <open.source@ribose.com>"]
 license = "BSD-2-Clause"
 description = "Compile librnp and dependencies from source (build-time library)"

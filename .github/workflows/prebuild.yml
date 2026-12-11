@@ -1,3 +1,8 @@
+# Release path status (rnpgp/rnp-rs#137, cargo-dist evaluation 2026-12):
+# NOT managed by cargo-dist — the prebuilt static-library bundles this
+# workflow produces are outside dist's binary/archive model, and dist
+# v0.34.0 refuses this library-only workspace outright. This path stays
+# authoritative until the owner decides otherwise.
 name: Prebuild Static Libraries
 
 on:
