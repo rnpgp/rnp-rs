@@ -66,7 +66,7 @@ pub const RNP_VERSION: &str = "0.19.0-pre";
 /// To bump: update the ref to the new upstream commit or release tag, run the
 /// vendored and the vendored+pqc builds (the CI jobs "vendored",
 /// "pqc + crypto-refresh" and "crypto-refresh" validate), ship.
-pub const RNP_REF: &str = "e0583b6b07e82a76c5e7daa0e6d09f108f676e3f";
+pub const RNP_REF: &str = "v0.19.0-rc.1";
 
 /// Filesystem-safe slug of [`RNP_REF`], used in the per-flavor cache
 /// directory. A full 40-character commit SHA keeps the short (8-character)
