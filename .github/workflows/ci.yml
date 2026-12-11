@@ -67,8 +67,14 @@ jobs:
           sudo apt-get install -y cmake build-essential python3 curl git
 
       - name: Install build deps (macOS)
+        # cmake, python3 and git are preinstalled on the GitHub macOS images;
+        # brew has no bottles for macos-15-intel, so `brew install` falls back
+        # to hour-long source builds and fails at its link step.
         if: startsWith(matrix.os, 'macos')
-        run: brew install cmake python3 git
+        run: |
+          cmake --version
+          git --version
+          python3 --version
 
       - uses: actions/cache@v6
         with:
@@ -94,16 +100,18 @@ jobs:
 
   # ---------------------------------------------------------------------
   # MSRV check: ensure the crate compiles on the declared minimum
-  # supported Rust version (currently 1.88, matching let-chains in build.rs).
+  # supported Rust version (currently 1.89; 1.88 is no longer satisfiable —
+  # a fresh dependency resolution pulls keccak v0.2.3, which declares
+  # rustc 1.89 — see the note in the PR description).
   # ---------------------------------------------------------------------
   msrv:
-    name: MSRV (1.88)
+    name: MSRV (1.89)
     needs: typos
     runs-on: ubuntu-22.04
     steps:
       - uses: actions/checkout@v7
 
-      - uses: dtolnay/rust-toolchain@1.88.0
+      - uses: dtolnay/rust-toolchain@1.89.0
 
       - name: Install build deps
         run: |
@@ -138,8 +146,14 @@ jobs:
       # here. Botan is built from source by botan-src transitively, so we do
       # NOT install libbotan-* either.
       - name: Install build deps (macOS)
+        # cmake, python3 and git are preinstalled on the GitHub macOS images;
+        # brew has no bottles for macos-15-intel, so `brew install` falls back
+        # to hour-long source builds and fails at its link step.
         if: startsWith(matrix.os, 'macos')
-        run: brew install cmake python3 git
+        run: |
+          cmake --version
+          git --version
+          python3 --version
 
       - name: Install build deps (Linux)
         if: startsWith(matrix.os, 'ubuntu')

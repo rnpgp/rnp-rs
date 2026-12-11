@@ -21,7 +21,7 @@ The workspace has three crates, mirroring the `botan-rs` layout:
 
 ### 1. Install build prerequisites
 
-The only Rust toolchain requirement is **Rust ≥ 1.88** (`rustup install stable`).
+The only Rust toolchain requirement is **Rust ≥ 1.89** (`rustup install stable`).
 Beyond that, the prerequisites depend on whether you use the system `librnp` or
 compile from source:
 
@@ -109,8 +109,9 @@ The crate wraps ~250 of librnp's ~309 public functions across all major
 OpenPGP concerns: signing, verification, encryption, decryption, key
 generation, keyring management, ASCII armor, packet dumps, security
 profile, and feature queries. PQC and crypto-refresh (RFC 9580 v6)
-support is feature-gated. MSRV is **Rust 1.88** (let-chains in
-`build.rs`).
+support is feature-gated. MSRV is **Rust 1.89** (the crate's own code needs
+1.88 for let-chains; the dependency closure resolved fresh from the registry
+currently requires 1.89).
 
 ## Cargo features
 
