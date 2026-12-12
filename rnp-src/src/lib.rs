@@ -54,7 +54,9 @@ pub const RNP_VERSION: &str = "0.19.0-pre";
 /// automatically invalidates stale cached artifacts.
 ///
 /// The ref may be a full commit SHA or a release tag (`v0.19.0-rc.1`,
-/// `v0.19.0`, ...); both work with the fetch/checkout below. The cache slug
+/// `v0.19.0`, ...); both work with the fetch/checkout below, which checks
+/// out FETCH_HEAD -- the ref is fetched by name into FETCH_HEAD and is
+/// never required to resolve as a tag in the clone. The cache slug
 /// is the first 8 characters for a SHA and the sanitized tag otherwise (see
 /// [`rnp_ref_slug`]).
 ///
@@ -873,7 +875,7 @@ fn prepare_librnp_source(src_dir: &Path) -> PathBuf {
         Command::new("git")
             .args(["-C"])
             .arg(&rnp_src)
-            .args(["checkout", "--force", "--detach", RNP_REF]),
+            .args(["checkout", "--force", "--detach", "FETCH_HEAD"]),
         "git checkout pinned librnp ref",
     );
     // libsexpp is a submodule of librnp and is linked into librnp.a.
