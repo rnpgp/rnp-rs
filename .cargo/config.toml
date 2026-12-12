@@ -15,3 +15,10 @@ rustflags = ["-C", "link-arg=-Wl,-rpath,/opt/homebrew/lib,-rpath,/usr/local/lib"
 # give the dynamic loader the Homebrew lib dir explicitly as well.
 [env]
 DYLD_LIBRARY_PATH = "/opt/homebrew/lib"
+
+# Resolve to the newest dependency versions compatible with the declared
+# rust-version (Cargo MSRV-aware resolver). Without this, a fresh
+# resolution can pick a transitive (dev-only) release whose rust-version
+# exceeds our MSRV and fail CI on older toolchains.
+[resolver]
+incompatible-rust-versions = "fallback"
