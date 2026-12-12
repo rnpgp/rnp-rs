@@ -68,7 +68,16 @@ jobs:
 
       - name: Install build deps (macOS)
         if: startsWith(matrix.os, 'macos')
-        run: brew install cmake python3 git
+        run: |
+          # The unversioned `python3` formula tracks the newest major
+          # (python@3.15), which has no bottles for macos-15-intel yet and
+          # falls back to a source build that fails at its pip step. Pin
+          # an older, bottled major instead; its keg provides python3.
+          brew install cmake git python@3.13
+          # the keg carries only versioned names; expose unversioned python3
+          python3_13="$(brew --prefix python@3.13)"
+          ln -s "$python3_13/bin/python3.13" "$python3_13/bin/python3"
+          echo "$python3_13/bin" >> "$GITHUB_PATH"
 
       - uses: actions/cache@v6
         with:
@@ -139,7 +148,16 @@ jobs:
       # NOT install libbotan-* either.
       - name: Install build deps (macOS)
         if: startsWith(matrix.os, 'macos')
-        run: brew install cmake python3 git
+        run: |
+          # The unversioned `python3` formula tracks the newest major
+          # (python@3.15), which has no bottles for macos-15-intel yet and
+          # falls back to a source build that fails at its pip step. Pin
+          # an older, bottled major instead; its keg provides python3.
+          brew install cmake git python@3.13
+          # the keg carries only versioned names; expose unversioned python3
+          python3_13="$(brew --prefix python@3.13)"
+          ln -s "$python3_13/bin/python3.13" "$python3_13/bin/python3"
+          echo "$python3_13/bin" >> "$GITHUB_PATH"
 
       - name: Install build deps (Linux)
         if: startsWith(matrix.os, 'ubuntu')
