@@ -9,6 +9,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Select the pregenerated bindings by the pinned librnp version by @[object]
+
+### Other
+
+- Release rnp-src 0.3.9 and rnp-rs 0.1.20 on the 0.19.0 pin by @[object]
+- Release rnp-rs v0.1.19 (consumes rnp-src 0.3.8) by @[object]
+- Link shell32 for the vendored Windows build (file-utils.cpp's SHGetFolderPathW) by @[object]
+
+### Fixed
+
 - No C++ stdlib line on MSVC targets — via CARGO_CFG, not cfg! by @[object]
 
 ### Added
