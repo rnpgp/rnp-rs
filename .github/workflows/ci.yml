@@ -68,7 +68,18 @@ jobs:
 
       - name: Install build deps (macOS)
         if: startsWith(matrix.os, 'macos')
-        run: brew install cmake python3 git
+        env:
+          # Do not upgrade what the runner image already provides: on
+          # macos-15-intel the upgrade cascade (python@3.13 dependencies,
+          # an openssl@3 downgrade) ends in a brew link failure.
+          HOMEBREW_NO_INSTALL_UPGRADE: "1"
+        run: |
+          # The image ships cmake, git and python 3.13; brew is only asked
+          # for what may be missing, and the unversioned python3 formula is
+          # deliberately not installed -- it tracks python@3.15, which has
+          # no bottles for macos-15-intel and falls back to a failing
+          # source build.
+          brew install cmake git
 
       - uses: actions/cache@v6
         with:
@@ -139,7 +150,18 @@ jobs:
       # NOT install libbotan-* either.
       - name: Install build deps (macOS)
         if: startsWith(matrix.os, 'macos')
-        run: brew install cmake python3 git
+        env:
+          # Do not upgrade what the runner image already provides: on
+          # macos-15-intel the upgrade cascade (python@3.13 dependencies,
+          # an openssl@3 downgrade) ends in a brew link failure.
+          HOMEBREW_NO_INSTALL_UPGRADE: "1"
+        run: |
+          # The image ships cmake, git and python 3.13; brew is only asked
+          # for what may be missing, and the unversioned python3 formula is
+          # deliberately not installed -- it tracks python@3.15, which has
+          # no bottles for macos-15-intel and falls back to a failing
+          # source build.
+          brew install cmake git
 
       - name: Install build deps (Linux)
         if: startsWith(matrix.os, 'ubuntu')
