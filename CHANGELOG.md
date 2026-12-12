@@ -10,6 +10,16 @@ are the detailed audit trail for each feature area.
 
 ## [Unreleased]
 
+### Fixed
+
+- Check out the pinned ref via FETCH_HEAD by @[object]
+- Make the pqc-gated intra-doc links resolvable without the feature by @[object]
+
+### Other
+
+- Apply cargo fmt by @[object]
+- Resolve dependencies MSRV-aware by @[object]
+
 ### Other
 
 - Release 0.1.20: consume rnp-src 0.3.9 (librnp pin `e0583b6b`, which carries the post-quantum v6 keygen and composite export/reload fixes of rnpgp/rnp#2615); the rnp#2613 composite export round-trip probes are un-ignored and run against the fixed librnp

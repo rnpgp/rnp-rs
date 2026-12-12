@@ -9,6 +9,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Check out the pinned ref via FETCH_HEAD by @[object]
+- Pin the vendored librnp to the v0.19.0-rc.1 release tag by @[object]
+
+### Other
+
+- Apply cargo fmt by @[object]
+
+### Fixed
+
 - Pin the vendored librnp to rnpgp/rnp main `e0583b6b`: carries the post-quantum v6 key generation and version alignment fixes, the composite export/reload fix, the certify-only primary key subkey creation fix (rnpgp/rnp#2613, rnpgp/rnp#2614, fixed by #2615), the RFC 9980 Curve448 table fix and the ECDH PKCS#7 padding fix. The rnp#2613 composite export round-trip probes are no longer ignored
 
 - Bump the vendored Botan to 3.14.1 (botan-src =0.31401.0): picks up the AutoSeeded_RNG clear() -> randomize() fix (3.7.0-3.13.0 affected) and the scrypt 32-bit V-buffer overflow fix; the pqc feature now implies crypto-refresh
