@@ -872,10 +872,12 @@ fn prepare_librnp_source(src_dir: &Path) -> PathBuf {
         "git fetch pinned librnp ref",
     );
     run(
-        Command::new("git")
-            .args(["-C"])
-            .arg(&rnp_src)
-            .args(["checkout", "--force", "--detach", "FETCH_HEAD"]),
+        Command::new("git").args(["-C"]).arg(&rnp_src).args([
+            "checkout",
+            "--force",
+            "--detach",
+            "FETCH_HEAD",
+        ]),
         "git checkout pinned librnp ref",
     );
     // libsexpp is a submodule of librnp and is linked into librnp.a.

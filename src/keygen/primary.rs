@@ -58,8 +58,14 @@ impl KeyBuilder {
     /// Create a primary-key builder from a raw algorithm name string.
     /// The typed mirror of [`SubkeyBuilder::new_str`](super::SubkeyBuilder::new_str):
     /// use it for algorithms outside the [`Algorithm`] enum, such as the
-    #[cfg_attr(feature = "pqc", doc = "PQC composites (prefer [`Self::new_pqc`] for those).")]
-    #[cfg_attr(not(feature = "pqc"), doc = "PQC composites (require the `pqc` feature).")]
+    #[cfg_attr(
+        feature = "pqc",
+        doc = "PQC composites (prefer [`Self::new_pqc`] for those)."
+    )]
+    #[cfg_attr(
+        not(feature = "pqc"),
+        doc = "PQC composites (require the `pqc` feature)."
+    )]
     pub fn new_str(alg: &str) -> Self {
         KeyBuilder {
             alg_str: alg.to_string(),
