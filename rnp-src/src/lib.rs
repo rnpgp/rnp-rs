@@ -70,6 +70,31 @@ pub const RNP_VERSION: &str = "0.19.0-pre";
 /// "pqc + crypto-refresh" and "crypto-refresh" validate), ship.
 pub const RNP_REF: &str = "v0.19.0-rc.1";
 
+/// The cache variable librnp's CMake uses to record the SEC1-loader FFI
+/// probe verdict (`check_cxx_symbol_exists("botan_pubkey_load_ecdsa_sec1" ...)
+/// → `_botan_has_sec1_loaders`), defined in `src/lib/CMakeLists.txt` of the
+/// pinned tree ([`RNP_REF`]). rnp-src pre-seeds it with the verdict from its
+/// own staged Botan archive (see [`SEC1_PROBE_SYMBOL`]); a future pin that
+/// renames the variable turns the pre-seed into a harmless unused cache
+/// entry and the probe runs again — the install gate still fails any
+/// featureless resolution.
+const SEC1_PROBE_VAR: &str = "_botan_has_sec1_loaders";
+
+/// The Botan FFI symbol whose presence gates librnp's
+/// `ENABLE_CRYPTO_REFRESH` / `ENABLE_PQC` (the `botan_pubkey_load_ec*_sec1`
+/// loaders first shipped in Botan 3.10.0).
+const SEC1_PROBE_SYMBOL: &str = "botan_pubkey_load_ecdsa_sec1";
+
+/// Archive names the librnp install step produces across the supported
+/// toolchains. Checked in order; GNU ar's `librnp.a` is the spelling every
+/// CI leg links, the `.lib` variants cover MSVC/clang-cl installs (upstream
+/// installs the static target as `rnp-static.lib` there per its own
+/// CMakeLists comment).
+const LIBRNP_ARCHIVE_CANDIDATES: &[&str] = &["librnp.a", "rnp.lib", "librnp.lib", "rnp-static.lib"];
+
+/// Directory name of the librnp cmake build tree under the source dir.
+const LIBRNP_BUILD_DIR_NAME: &str = "rnp-build";
+
 /// Filesystem-safe slug of [`RNP_REF`], used in the per-flavor cache
 /// directory. A full 40-character commit SHA keeps the short (8-character)
 /// form that the cache layout has always used; anything else is treated as a
@@ -303,6 +328,13 @@ pub fn build_with(config: BuildConfig) -> Installed {
         );
         build_librnp(&src_dir, &rnp_prefix, &deps, &botan_prefix);
     }
+
+    // --- 6. Flavor-resolution gate (rnpgp/rnp-rs#140) ---
+    // A capability the caller asked for must never resolve to nothing.
+    // The gate runs on the fresh AND the cached install: a featureless
+    // library fails this build no matter which path produced it, instead
+    // of surfacing later as a downstream undefined symbol.
+    assert_flavor_resolved(&rnp_prefix, &src_dir.join(LIBRNP_BUILD_DIR_NAME), flavor);
 
     let librnp_version = flavor.librnp_version().to_string();
 
@@ -910,7 +942,7 @@ fn build_librnp(src_dir: &Path, prefix: &Path, deps: &Deps, botan_prefix: &Path)
 
     let (cc, cxx) = librnp_compilers();
 
-    let build_dir = src_dir.join("rnp-build");
+    let build_dir = src_dir.join(LIBRNP_BUILD_DIR_NAME);
 
     // The full cmake configuration as one ordered value: fingerprinted
     // below to decide whether a cached rnp-build tree is still valid.
@@ -1026,6 +1058,53 @@ fn build_librnp(src_dir: &Path, prefix: &Path, deps: &Deps, botan_prefix: &Path)
         cmake_args.push("-DENABLE_CRYPTO_REFRESH=OFF".to_string());
     }
 
+    // SEC1-loader probe verdict (rnpgp/rnp-rs#138, #140).
+    //
+    // librnp gates ENABLE_CRYPTO_REFRESH/ENABLE_PQC on a
+    // check_cxx_symbol_exists probe for [`SEC1_PROBE_SYMBOL`] that links
+    // ONLY the Botan archive (`set(CMAKE_REQUIRED_LIBRARIES
+    // ${BOTAN_LIBRARIES})` right before the probe). With a static Botan
+    // that probe link carries no transitive system libraries — no
+    // -lpthread on glibc hosts (rnpgp/rnp#2667), no -lws2_32/-luser32 on
+    // windows-gnu — so the probe fails its LINK, librnp silently flips
+    // both features Off with a WARNING, and the install still lands under
+    // the flavor's cache dir. Downstream, the first symptom is an FFI
+    // undefined reference (rnp_op_encrypt_prefer_pqc_enc_subkey).
+    //
+    // The verdict is ours to give: the staged Botan archive is the exact
+    // library the final link uses, so scan it for the probe symbol and,
+    // when it is there, pre-seed the probe's cache variable — the fragile
+    // probe link never runs. Pre-setting the variable skips
+    // check_cxx_symbol_exists (it only runs when the result variable is
+    // undefined), and it lands in cmake's cache so a reused build tree
+    // keeps the verdict. Only the flavors that librnp can silently drop
+    // need it; the Default flavor passes both options OFF and the flip is
+    // a no-op. When the scan cannot vouch for the symbol, leave the probe
+    // alone — the install gate below turns any silent drop into a FATAL
+    // build error instead of a featureless green build.
+    if flavor.crypto_refresh() {
+        match botan_archive_has_symbol(botan_prefix, SEC1_PROBE_SYMBOL) {
+            Some(true) => {
+                eprintln!(
+                    "rnp-src: staged Botan carries {SEC1_PROBE_SYMBOL}; \
+                     pre-seeding the SEC1-loader probe verdict"
+                );
+                cmake_args.push(format!("-D{SEC1_PROBE_VAR}=1"));
+            }
+            Some(false) => eprintln!(
+                "rnp-src: WARNING: the staged Botan archive does not carry \
+                 {SEC1_PROBE_SYMBOL} (needs Botan >= 3.10.0); letting librnp's \
+                 SEC1-loader probe run — the install gate fails this build if \
+                 the features silently drop"
+            ),
+            None => eprintln!(
+                "rnp-src: WARNING: could not scan the staged Botan archive for \
+                 {SEC1_PROBE_SYMBOL}; letting librnp's SEC1-loader probe run — \
+                 the install gate fails this build if the features silently drop"
+            ),
+        }
+    }
+
     if cfg!(target_os = "macos") {
         cmake_args.push("-DCMAKE_OSX_DEPLOYMENT_TARGET=11.0".to_string());
     }
@@ -1098,6 +1177,210 @@ fn build_librnp(src_dir: &Path, prefix: &Path, deps: &Deps, botan_prefix: &Path)
         ]),
         "librnp install",
     );
+}
+
+// ---------------------------------------------------------------------
+// Flavor-resolution gate (rnpgp/rnp-rs#140): a build that asked for the
+// pqc / crypto-refresh flavor must never leave a green build with the
+// feature silently missing.
+//
+// librnp's CMake responds to a failing SEC1-loader probe by flipping
+// ENABLE_CRYPTO_REFRESH and ENABLE_PQC to Off with only a WARNING, then
+// builds and installs a classical-only library under the flavor's name
+// (rnpgp/rnp#2667). The build.rs pre-seeds the probe from the staged
+// Botan archive to prevent the known failure, and this gate is the
+// authority afterwards: inspect the installed artifacts the way the
+// issue sketches it (`nm librnp.a | grep <symbol>`), implemented as an
+// archive byte-scan so it needs no nm/dumpbin on any host. A missing
+// capability aborts the build with the probe cause named.
+// ---------------------------------------------------------------------
+
+/// Symbols the built librnp must carry for a flavor, beyond the classical
+/// baseline. All are C API (`extern "C"`) names, unmangled in the archive.
+///
+/// - `rnp_ffi_create`: classical baseline — present in every flavor, so a
+///   missing one means the archive itself is broken.
+/// - `rnp_op_generate_set_v6_key`, `rnp_op_encrypt_enable_pkesk_v6`,
+///   `rnp_op_encrypt_enable_skesk_v6`: the RFC 9580 crypto-refresh surface
+///   (`RNP_EXPERIMENTAL_CRYPTO_REFRESH`; the first and third are the exact
+///   symbols of the #140/#144 symptoms).
+/// - `rnp_op_encrypt_prefer_pqc_enc_subkey`: the PQC-only surface
+///   (`RNP_EXPERIMENTAL_PQC`; the symbol of the #138 windows-gnu report).
+fn expected_symbols(flavor: Flavor) -> &'static [&'static str] {
+    match flavor {
+        Flavor::Default => &["rnp_ffi_create"],
+        Flavor::CryptoRefresh => &[
+            "rnp_ffi_create",
+            "rnp_op_generate_set_v6_key",
+            "rnp_op_encrypt_enable_pkesk_v6",
+            "rnp_op_encrypt_enable_skesk_v6",
+        ],
+        Flavor::Pqc => &[
+            "rnp_ffi_create",
+            "rnp_op_generate_set_v6_key",
+            "rnp_op_encrypt_enable_pkesk_v6",
+            "rnp_op_encrypt_enable_skesk_v6",
+            "rnp_op_encrypt_prefer_pqc_enc_subkey",
+        ],
+    }
+}
+
+/// Feature macros the installed `rnp/rnp_export.h` must define for a
+/// flavor. librnp's CMake writes this header from the *resolved*
+/// ENABLE_* values, so it is the configure's own record of which surface
+/// it compiled (upstream's prebuilt CI asserts on it the same way:
+/// `grep -q '^#define RNP_EXPERIMENTAL_PQC' rnp_export.h`).
+fn expected_export_macros(flavor: Flavor) -> &'static [&'static str] {
+    match flavor {
+        Flavor::Default => &[],
+        Flavor::CryptoRefresh => &["#define RNP_EXPERIMENTAL_CRYPTO_REFRESH"],
+        Flavor::Pqc => &[
+            "#define RNP_EXPERIMENTAL_CRYPTO_REFRESH",
+            "#define RNP_EXPERIMENTAL_PQC",
+        ],
+    }
+}
+
+/// `nm <archive> | grep <symbol>` in pure Rust — the export-probe shape of
+/// rnpgp/rnp-rs#140, without depending on nm/dumpbin being installed.
+///
+/// Scans the archive bytes for `<symbol>\0`: symbol names sit
+/// NUL-terminated in every object format an ar archive carries (ELF and
+/// COFF string tables, Mach-O symbol tables) and in the ar symbol index,
+/// so the trailing NUL is the reliable name boundary. The scan is a
+/// substring probe, so a longer symbol ending in the probed name also
+/// matches; the safe direction is preserved — a false positive lets the
+/// final link fail loudly on a genuinely missing symbol, it can never
+/// mask a missing capability silently.
+fn archive_contains_symbol(archive: &[u8], symbol: &str) -> bool {
+    let mut needle = Vec::with_capacity(symbol.len() + 1);
+    needle.extend_from_slice(symbol.as_bytes());
+    needle.push(0);
+    if needle.len() > archive.len() {
+        return false;
+    }
+    archive.windows(needle.len()).any(|w| w == needle)
+}
+
+/// Anchored-line check for an installed export-header macro, mirroring the
+/// `grep -q '^#define ...'` assertion in librnp's own prebuilt CI.
+fn export_header_defines(header: &[u8], macro_line: &str) -> bool {
+    String::from_utf8_lossy(header)
+        .lines()
+        .any(|line| line.starts_with(macro_line))
+}
+
+/// Whether the staged Botan archive (the exact library the final link
+/// uses) carries `symbol`. `None` when the archive cannot be read — the
+/// caller then leaves librnp's own probe in charge.
+fn botan_archive_has_symbol(botan_prefix: &Path, symbol: &str) -> Option<bool> {
+    let archive = botan_prefix.join("lib").join("libbotan-3.a");
+    let bytes = fs::read(archive).ok()?;
+    Some(archive_contains_symbol(&bytes, symbol))
+}
+
+/// First installed librnp archive under `lib_dir`, by [`LIBRNP_ARCHIVE_CANDIDATES`].
+fn find_installed_librnp(lib_dir: &Path) -> Option<PathBuf> {
+    LIBRNP_ARCHIVE_CANDIDATES
+        .iter()
+        .map(|name| lib_dir.join(name))
+        .find(|path| path.exists())
+}
+
+/// The #140 gate: assert the install under `prefix` actually carries the
+/// surface its flavor asked for. Panics (with the probe cause named and
+/// the featureless install discarded) otherwise.
+fn assert_flavor_resolved(prefix: &Path, build_dir: &Path, flavor: Flavor) {
+    let lib_dir = prefix.join("lib");
+    let Some(archive) = find_installed_librnp(&lib_dir) else {
+        panic!(
+            "rnp-src: the librnp install at {} carries no static library \
+             (expected one of {}); the vendored build cannot continue",
+            lib_dir.display(),
+            LIBRNP_ARCHIVE_CANDIDATES.join(", ")
+        );
+    };
+    let archive_bytes = fs::read(&archive)
+        .unwrap_or_else(|e| panic!("rnp-src: failed to read {}: {e}", archive.display()));
+
+    let missing_symbols: Vec<&str> = expected_symbols(flavor)
+        .iter()
+        .filter(|symbol| !archive_contains_symbol(&archive_bytes, symbol))
+        .copied()
+        .collect();
+    if !missing_symbols.is_empty() {
+        fail_featureless(
+            prefix,
+            build_dir,
+            flavor,
+            &format!("symbols {}", missing_symbols.join(", ")),
+        );
+    }
+
+    let header = prefix.join("include").join("rnp").join("rnp_export.h");
+    let header_bytes = fs::read(&header).unwrap_or_else(|e| {
+        panic!(
+            "rnp-src: failed to read the installed export header {}: {e}",
+            header.display()
+        )
+    });
+    let missing_macros: Vec<&str> = expected_export_macros(flavor)
+        .iter()
+        .filter(|macro_line| !export_header_defines(&header_bytes, macro_line))
+        .copied()
+        .collect();
+    if !missing_macros.is_empty() {
+        fail_featureless(
+            prefix,
+            build_dir,
+            flavor,
+            &format!("export-header macros {}", missing_macros.join(", ")),
+        );
+    }
+}
+
+/// Discard the featureless install and abort the build with the #140
+/// FATAL. The discard mirrors the cmake-fingerprint cache invalidation:
+/// the next build reconfigures instead of re-serving the bad artifacts.
+fn fail_featureless(prefix: &Path, build_dir: &Path, flavor: Flavor, what: &str) -> ! {
+    let message = featureless_panic_message(prefix, build_dir, flavor, what);
+    eprintln!("{message}");
+    let _ = fs::remove_dir_all(prefix);
+    panic!("{message}");
+}
+
+/// The #140 FATAL: name the missing capability and the probe/threads cause
+/// so the failure is actionable without re-running the configure.
+fn featureless_panic_message(
+    prefix: &Path,
+    build_dir: &Path,
+    flavor: Flavor,
+    what: &str,
+) -> String {
+    format!(
+        "rnp-src: FATAL: the {flavor:?} librnp build resolved FEATURELESS — \
+         {what} absent from the install at {}.\n\
+         \n\
+         A vendored build invoked with the pqc / crypto-refresh flavor must never \
+         produce a featureless library. Cause (the rnpgp/rnp#2667 class): librnp's \
+         CMake probes the Botan FFI SEC1 loaders with \
+         check_cxx_symbol_exists(\"{SEC1_PROBE_SYMBOL}\") linking only the static \
+         Botan archive; when that probe's link fails (no transitive thread/system \
+         libraries on the probe line: -lpthread on glibc hosts, -lws2_32 and \
+         friends on windows-gnu), librnp silently turns ENABLE_CRYPTO_REFRESH and \
+         ENABLE_PQC Off with a WARNING and still installs under the flavor's name. \
+         rnp-src pre-seeds the probe's verdict ({SEC1_PROBE_VAR}) from the staged \
+         Botan archive to prevent exactly this, so a featureless resolution means \
+         the staged Botan itself lacks {SEC1_PROBE_SYMBOL} (Botan < 3.10.0) or the \
+         probe dropped for another reason.\n\
+         \n\
+         The featureless install was discarded; the next build reconfigures. If it \
+         fails again, inspect the configure log at {}/CMakeConfigureLog.yaml for \
+         the probe's link errors and check that nothing overrode BOTAN_ROOT_DIR \
+         via RNP_CMAKE_ARGS.",
+        prefix.display(),
+        build_dir.display(),
+    )
 }
 
 // ---------------------------------------------------------------------
@@ -1422,5 +1705,241 @@ mod flavor_tests {
         // Substring tricks must not trip it.
         assert!(!crt_static_in_features("crt-static-x"));
         assert!(!crt_static_in_features("xcrt-static"));
+    }
+}
+
+// ---------------------------------------------------------------------
+// Flavor-resolution gate tests (rnpgp/rnp-rs#138, #140). The validation
+// is unit-tested against synthesized installs — a featureless one must
+// fail, a resolved one must pass — so the gate does not depend on
+// compiling librnp to prove itself.
+// ---------------------------------------------------------------------
+
+#[cfg(test)]
+mod resolution_gate_tests {
+    use super::*;
+
+    fn temp_case(name: &str) -> PathBuf {
+        std::env::temp_dir().join(format!("rnp-src-gate-{}-{name}", std::process::id()))
+    }
+
+    /// Synthesize an install layout with the given archive bytes / header.
+    fn stage_install(prefix: &Path, archive: &[u8], header: &[u8]) {
+        let lib_dir = prefix.join("lib");
+        let include_dir = prefix.join("include").join("rnp");
+        fs::create_dir_all(&lib_dir).unwrap();
+        fs::create_dir_all(&include_dir).unwrap();
+        fs::write(lib_dir.join("librnp.a"), archive).unwrap();
+        fs::write(include_dir.join("rnp_export.h"), header).unwrap();
+    }
+
+    fn run_gate(prefix: &Path, flavor: Flavor) -> Result<(), String> {
+        let prev_hook = std::panic::take_hook();
+        std::panic::set_hook(Box::new(|_| {}));
+        let result = std::panic::catch_unwind(|| {
+            assert_flavor_resolved(prefix, &prefix.join("build"), flavor)
+        });
+        std::panic::set_hook(prev_hook);
+        match result {
+            Ok(()) => Ok(()),
+            Err(payload) => Err(payload
+                .downcast_ref::<String>()
+                .map(String::as_str)
+                .or_else(|| payload.downcast_ref::<&str>().copied())
+                .unwrap_or("non-string panic payload")
+                .to_string()),
+        }
+    }
+
+    #[test]
+    fn expected_symbols_grow_with_the_flavor() {
+        assert_eq!(expected_symbols(Flavor::Default), &["rnp_ffi_create"]);
+        // The crypto-refresh symbols land with the refresh flavor, the PQC
+        // symbol only with pqc — the #140 and #138 symptoms respectively.
+        assert!(expected_symbols(Flavor::CryptoRefresh).contains(&"rnp_op_generate_set_v6_key"));
+        assert!(
+            expected_symbols(Flavor::CryptoRefresh).contains(&"rnp_op_encrypt_enable_pkesk_v6")
+        );
+        assert!(
+            expected_symbols(Flavor::CryptoRefresh).contains(&"rnp_op_encrypt_enable_skesk_v6")
+        );
+        assert!(
+            !expected_symbols(Flavor::CryptoRefresh)
+                .contains(&"rnp_op_encrypt_prefer_pqc_enc_subkey")
+        );
+        assert!(expected_symbols(Flavor::Pqc).contains(&"rnp_op_generate_set_v6_key"));
+        assert!(expected_symbols(Flavor::Pqc).contains(&"rnp_op_encrypt_enable_skesk_v6"));
+        assert!(expected_symbols(Flavor::Pqc).contains(&"rnp_op_encrypt_prefer_pqc_enc_subkey"));
+    }
+
+    #[test]
+    fn expected_export_macros_follow_the_flavor() {
+        assert!(expected_export_macros(Flavor::Default).is_empty());
+        assert_eq!(
+            expected_export_macros(Flavor::CryptoRefresh),
+            &["#define RNP_EXPERIMENTAL_CRYPTO_REFRESH"]
+        );
+        assert_eq!(
+            expected_export_macros(Flavor::Pqc),
+            &[
+                "#define RNP_EXPERIMENTAL_CRYPTO_REFRESH",
+                "#define RNP_EXPERIMENTAL_PQC",
+            ]
+        );
+    }
+
+    #[test]
+    fn probe_constants_match_the_pinned_librnp_probe() {
+        // Both names are pinned-tree internals (src/lib/CMakeLists.txt at
+        // RNP_REF). If a pin bump renames them, this test flags it: the
+        // pre-seed would silently stop applying and only the gate would
+        // remain.
+        assert_eq!(SEC1_PROBE_VAR, "_botan_has_sec1_loaders");
+        assert_eq!(SEC1_PROBE_SYMBOL, "botan_pubkey_load_ecdsa_sec1");
+    }
+
+    #[test]
+    fn archive_scan_matches_nul_terminated_symbol_names() {
+        // A strtab-shaped blob: names are NUL-separated and only the tail
+        // boundary is required, so the first entry (no leading NUL) hits.
+        let strtab = b"\0other_sym\0rnp_op_generate_set_v6_key\0next_sym\0";
+        assert!(archive_contains_symbol(
+            strtab,
+            "rnp_op_generate_set_v6_key"
+        ));
+        assert!(!archive_contains_symbol(
+            strtab,
+            "rnp_op_encrypt_prefer_pqc_enc_subkey"
+        ));
+        assert!(archive_contains_symbol(
+            b"rnp_ffi_create\0",
+            "rnp_ffi_create"
+        ));
+        // A symbol name must match whole (NUL-bounded); a prefix does not.
+        assert!(!archive_contains_symbol(
+            b"\0rnp_ffi_creat\0",
+            "rnp_ffi_create"
+        ));
+        // Documented limitation: a longer symbol ending in the probed name
+        // matches. The safe direction holds — the final link then fails
+        // loudly on the genuinely missing symbol instead of us masking it.
+        assert!(archive_contains_symbol(
+            b"\0prefix_rnp_ffi_create\0",
+            "rnp_ffi_create"
+        ));
+        // Degenerate inputs must not panic (windows() requires len >= n).
+        assert!(!archive_contains_symbol(b"", "rnp_ffi_create"));
+        assert!(!archive_contains_symbol(b"rn", "rnp_ffi_create"));
+    }
+
+    #[test]
+    fn export_header_check_is_line_anchored() {
+        let header = b"#ifndef RNP_EXPORT\n#define RNP_EXPORT\n\n#define RNP_EXPERIMENTAL_PQC\n";
+        assert!(export_header_defines(
+            header,
+            "#define RNP_EXPERIMENTAL_PQC"
+        ));
+        // A mention inside a comment is not a definition.
+        assert!(!export_header_defines(
+            b"// #define RNP_EXPERIMENTAL_PQC is set by cmake\n",
+            "#define RNP_EXPERIMENTAL_PQC"
+        ));
+        assert!(!export_header_defines(
+            b"#define RNP_EXPORT\n",
+            "#define RNP_EXPERIMENTAL_PQC"
+        ));
+    }
+
+    #[test]
+    fn featureless_pqc_install_fails_the_gate_and_is_discarded() {
+        let root = temp_case("featureless");
+        let prefix = root.join("rnp-e0583b6b-pqc");
+        // A classical-only install: the library has the baseline symbol,
+        // the export header has no experimental macros — exactly what a
+        // silently dropped pqc flavor ships.
+        stage_install(
+            &prefix,
+            b"\0rnp_ffi_create\0rnp_version_string\0",
+            b"#ifndef RNP_EXPORT\n#define RNP_EXPORT\n#endif\n",
+        );
+
+        let message = run_gate(&prefix, Flavor::Pqc)
+            .expect_err("a featureless pqc install must fail the gate");
+        assert!(message.contains("FEATURELESS"), "{message}");
+        assert!(
+            message.contains("rnp_op_encrypt_prefer_pqc_enc_subkey"),
+            "the missing capability must be named: {message}"
+        );
+        assert!(
+            message.contains(SEC1_PROBE_SYMBOL),
+            "the probe cause must be named: {message}"
+        );
+        assert!(message.contains("rnpgp/rnp#2667"), "{message}");
+        assert!(message.contains("CMakeConfigureLog.yaml"), "{message}");
+        assert!(
+            !prefix.exists(),
+            "the featureless install must be discarded so the next build reconfigures"
+        );
+    }
+
+    #[test]
+    fn crypto_refresh_gate_requires_the_skesk_v6_symbol() {
+        let root = temp_case("missing-skesk");
+        let prefix = root.join("rnp-v0.19.0-rc.1-crypto-refresh");
+        // The #144 shape: PKESK v6 is present, but the ESK-v6 entry point is
+        // missing from the archive; the gate must catch it before the Rust
+        // linker reports an opaque undefined reference.
+        stage_install(
+            &prefix,
+            b"\0rnp_ffi_create\0rnp_op_generate_set_v6_key\0rnp_op_encrypt_enable_pkesk_v6\0",
+            b"#define RNP_EXPERIMENTAL_CRYPTO_REFRESH\n",
+        );
+        let message = run_gate(&prefix, Flavor::CryptoRefresh)
+            .expect_err("a crypto-refresh install without the SKESK v6 symbol must fail");
+        assert!(
+            message.contains("rnp_op_encrypt_enable_skesk_v6"),
+            "{message}"
+        );
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn a_resolved_archive_with_a_stale_export_header_still_fails_the_gate() {
+        let root = temp_case("stale-header");
+        let prefix = root.join("rnp-e0583b6b-pqc");
+        stage_install(
+            &prefix,
+            b"\0rnp_ffi_create\0rnp_op_generate_set_v6_key\0rnp_op_encrypt_enable_pkesk_v6\
+              \0rnp_op_encrypt_enable_skesk_v6\0rnp_op_encrypt_prefer_pqc_enc_subkey\0",
+            b"#define RNP_EXPERIMENTAL_CRYPTO_REFRESH\n",
+        );
+
+        let message = run_gate(&prefix, Flavor::Pqc)
+            .expect_err("a pqc header without RNP_EXPERIMENTAL_PQC must fail the gate");
+        assert!(message.contains("export-header macros"), "{message}");
+        assert!(
+            message.contains("#define RNP_EXPERIMENTAL_PQC"),
+            "{message}"
+        );
+    }
+
+    #[test]
+    fn pqc_install_with_the_full_surface_passes_the_gate() {
+        let root = temp_case("resolved");
+        let prefix = root.join("rnp-e0583b6b-pqc");
+        stage_install(
+            &prefix,
+            b"\0rnp_ffi_create\0rnp_op_generate_set_v6_key\0rnp_op_encrypt_enable_pkesk_v6\
+              \0rnp_op_encrypt_enable_skesk_v6\0rnp_op_encrypt_prefer_pqc_enc_subkey\0",
+            b"#define RNP_EXPERIMENTAL_CRYPTO_REFRESH\n#define RNP_EXPERIMENTAL_PQC\n",
+        );
+
+        run_gate(&prefix, Flavor::Pqc).expect("a fully resolved pqc install must pass");
+        // A passing gate leaves the install in place (nothing is rebuilt).
+        assert!(prefix.join("lib").join("librnp.a").exists());
+        // The default flavor ignores the experimental surface on purpose:
+        // it asked for neither, so their absence is not a failure.
+        run_gate(&prefix, Flavor::Default).expect("the default gate only checks the baseline");
+        let _ = fs::remove_dir_all(&root);
     }
 }
