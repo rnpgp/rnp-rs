@@ -9,6 +9,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Resolve windows-gnu crypto-refresh and PQC flavors by @[object]
+
+### Other
+
+- Fix MSRV job and macos-15-intel leg by @[object]
+
+### Fixed
+
 - Check out the pinned ref via FETCH_HEAD by @[object]
 - Pin the vendored librnp to the v0.19.0-rc.1 release tag by @[object]
 
