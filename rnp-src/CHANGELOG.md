@@ -9,6 +9,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Collapse collapsible ifs flagged by clippy by @[object]
+
+### Fixed
+
 - Resolve windows-gnu and windows-msvc cross-compile crypto-refresh and PQC flavors
 - Fetch librnp release tags from the release source tarball and share the Botan build across the target directory
 - Check out the pinned ref via FETCH_HEAD by @[object]
