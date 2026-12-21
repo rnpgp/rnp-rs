@@ -23,7 +23,7 @@ jobs:
   # CHANGELOG when conventional commits land on main. Merging the PR
   # publishes to crates.io.
   #
-  # We build librnp 0.18.1 from source because Ubuntu's librnp-dev is
+  # We build librnp 0.19.0-rc.1 from source because Ubuntu's librnp-dev is
   # significantly older and missing many symbols the crate uses (notably
   # the rnp_op_verify_get_* family added in 0.17+).
   #
@@ -64,15 +64,15 @@ jobs:
           make -f "$RUNNER_TEMP/botan-build/Makefile" -j$(nproc)
           make -f "$RUNNER_TEMP/botan-build/Makefile" install
 
-      - name: Build librnp 0.18.1
+      - name: Build librnp 0.19.0-rc.1
         run: |
           BUILD_PREFIX="$RUNNER_TEMP/rnp-deps"
           BOTAN_PREFIX="$BUILD_PREFIX/botan"
           RNP_PREFIX="$BUILD_PREFIX/rnp"
           cd "$RUNNER_TEMP"
-          curl -sLO https://github.com/rnpgp/rnp/releases/download/v0.18.1/rnp-v0.18.1.tar.gz
-          tar xf rnp-v0.18.1.tar.gz
-          cmake -S rnp-v0.18.1 -B rnp-v0.18.1/build \
+          curl -sLO https://github.com/rnpgp/rnp/releases/download/v0.19.0-rc.1/rnp-v0.19.0-rc.1.tar.gz
+          tar xf rnp-v0.19.0-rc.1.tar.gz
+          cmake -S rnp-v0.19.0 -B rnp-v0.19.0/build \
             -DCMAKE_C_COMPILER=gcc -DCMAKE_CXX_COMPILER=g++ \
             -DCRYPTO_BACKEND=botan3 \
             -DBUILD_SHARED_LIBS=ON \
@@ -80,8 +80,8 @@ jobs:
             -DCMAKE_BUILD_TYPE=Release -DCMAKE_CXX_FLAGS="-include cstring" \
             -DCMAKE_INSTALL_PREFIX="$RNP_PREFIX" \
             -DCMAKE_PREFIX_PATH="$BOTAN_PREFIX"
-          cmake --build rnp-v0.18.1/build --parallel $(nproc)
-          cmake --install rnp-v0.18.1/build
+          cmake --build rnp-v0.19.0/build --parallel $(nproc)
+          cmake --install rnp-v0.19.0/build
 
       - name: Point rnp-rs at the locally-built librnp
         run: |
@@ -121,7 +121,7 @@ jobs:
           sudo apt-get install -y libbotan-2-dev libjson-c-dev \
             zlib1g-dev libbz2-dev cmake build-essential python3
 
-      - name: Build Botan 3.x + librnp 0.18.1
+      - name: Build Botan 3.x + librnp 0.19.0-rc.1
         run: |
           BUILD_PREFIX="$RUNNER_TEMP/rnp-deps"
           BOTAN_PREFIX="$BUILD_PREFIX/botan"
@@ -136,17 +136,17 @@ jobs:
           make -f "$RUNNER_TEMP/botan-build/Makefile" -j$(nproc)
           make -f "$RUNNER_TEMP/botan-build/Makefile" install
           cd "$RUNNER_TEMP"
-          curl -sLO https://github.com/rnpgp/rnp/releases/download/v0.18.1/rnp-v0.18.1.tar.gz
-          tar xf rnp-v0.18.1.tar.gz
-          cmake -S rnp-v0.18.1 -B rnp-v0.18.1/build \
+          curl -sLO https://github.com/rnpgp/rnp/releases/download/v0.19.0-rc.1/rnp-v0.19.0-rc.1.tar.gz
+          tar xf rnp-v0.19.0-rc.1.tar.gz
+          cmake -S rnp-v0.19.0 -B rnp-v0.19.0/build \
             -DCMAKE_C_COMPILER=gcc -DCMAKE_CXX_COMPILER=g++ \
             -DCRYPTO_BACKEND=botan3 \
             -DBUILD_SHARED_LIBS=ON -DBUILD_TESTING=OFF \
             -DCMAKE_BUILD_TYPE=Release -DCMAKE_CXX_FLAGS="-include cstring" \
             -DCMAKE_INSTALL_PREFIX="$RNP_PREFIX" \
             -DCMAKE_PREFIX_PATH="$BOTAN_PREFIX"
-          cmake --build rnp-v0.18.1/build --parallel $(nproc)
-          cmake --install rnp-v0.18.1/build
+          cmake --build rnp-v0.19.0/build --parallel $(nproc)
+          cmake --install rnp-v0.19.0/build
           echo "RNP_INCLUDE_DIR=$RNP_PREFIX/include" >> $GITHUB_ENV
           echo "RNP_LIB_DIR=$RNP_PREFIX/lib" >> $GITHUB_ENV
           echo "LD_LIBRARY_PATH=$RNP_PREFIX/lib:$BOTAN_PREFIX/lib" >> $GITHUB_ENV
