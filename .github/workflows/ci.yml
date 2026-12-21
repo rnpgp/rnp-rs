@@ -237,7 +237,11 @@ jobs:
     runs-on: ubuntu-22.04
     steps:
       - uses: actions/checkout@v7
-      - uses: EmbarkStudios/cargo-deny-action@v2
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-deny
+      - name: cargo deny check
+        run: cargo deny check
 
   # ---------------------------------------------------------------------
   # cargo-semver-checks: REQUIRED gate — fails the job on breaking API
