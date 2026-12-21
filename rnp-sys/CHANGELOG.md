@@ -10,6 +10,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 
 - Select the pregenerated bindings by the pinned librnp version by @[object]
+- Resolve windows-gnu and windows-msvc cross-compile crypto-refresh and PQC flavors
 
 ### Other
 

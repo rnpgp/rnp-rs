@@ -10,8 +10,15 @@ are the detailed audit trail for each feature area.
 
 ## [Unreleased]
 
+### Added
+
+- Expose security-rule enumeration, FIPS-mode query, and action-aware security flags
+
 ### Fixed
 
+- Resolve windows-gnu and windows-msvc cross-compile crypto-refresh and PQC flavors
+- Fetch librnp release tags from the release source tarball and share the Botan build across the target directory
+- Restore the cross-validation feature for semver compatibility
 - Check out the pinned ref via FETCH_HEAD by @[object]
 - Make the pqc-gated intra-doc links resolvable without the feature by @[object]
 
