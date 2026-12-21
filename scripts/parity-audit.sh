@@ -14,7 +14,11 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 
 header="vendor/rnp/include/rnp/rnp.h"
-bindings=$(ls rnp-sys/bindings/bindings-*.rs | head -1)
+version=$(sed -nE 's/^const PREGENERATED_LIBRNP_VERSION: &str = "([^"]+)";/\1/p' rnp-sys/build.rs | head -1)
+bindings="rnp-sys/bindings/bindings-${version}.rs"
+if [[ -z "$version" || ! -f "$bindings" ]]; then
+  bindings=$(ls rnp-sys/bindings/bindings-*.rs | sort -V | tail -1)
+fi
 
 if [[ ! -f "$header" ]]; then
   echo "error: $header not found (git submodule not initialized?)" >&2

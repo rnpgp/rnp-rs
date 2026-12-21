@@ -442,19 +442,26 @@ let ctx = Context::new()?;
 let rule = SecurityRule::new(
     SecurityLevel::Default,
     SecurityFlags::empty(),
-    FeatureType::PublicKey,
-    "RSA",
-)?;
+    FeatureType::HashAlgorithm,
+    "SHA256",
+);
 ctx.add_security_rule(&rule)?;
 let iters = calculate_iterations(Hash::Sha256, 100_000_000)?;
-let features = supported_features()?;
+let features = supported_features(FeatureType::HashAlgorithm)?;
 assert!(supports_feature(FeatureType::HashAlgorithm, "SHA256")?);
+let count = ctx.security_rule_count()?;
+let rules = ctx.security_rules()?;
+assert_eq!(rules.len(), count);
+let fips = ctx.is_fips_mode_enabled()?;
+# let _ = (iters, features, fips);
 # Ok::<(), rnp::Error>(())
 ```
 
 | Rust                                              | C function                                |
 |---------------------------------------------------|-------------------------------------------|
 | `Context::add_security_rule` / `get_security_rule` / `remove_security_rule` | `rnp_add_security_rule` / `rnp_get_security_rule` / `rnp_remove_security_rule` |
+| `Context::security_rule_count` / `security_rule_at` / `security_rules` | `rnp_get_security_rule_count` / `rnp_get_security_rule_at` |
+| `Context::is_fips_mode_enabled`                   | `rnp_is_fips_mode_enabled`                |
 | `SecurityLevel` / `SecurityFlags`                 | `RNP_SECURITY_*` constants                |
 | `supports_feature` / `supported_features`         | `rnp_supports_feature` / `rnp_supported_features` |
 | `calculate_iterations`                            | `rnp_calculate_iterations`                |

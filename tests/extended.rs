@@ -262,3 +262,87 @@ fn add_remove_security_rule_roundtrip() {
         .unwrap();
     assert!(removed >= 1);
 }
+
+#[test]
+fn security_rule_enumeration() {
+    let ctx = Context::new().expect("ctx");
+    let count = ctx.security_rule_count().expect("count");
+    assert!(count > 0, "default profile should carry rules");
+    let rules = ctx.security_rules().expect("rules");
+    assert_eq!(rules.len(), count);
+    for (idx, rule) in rules.iter().enumerate() {
+        assert_eq!(*rule, ctx.security_rule_at(idx).expect("rule at"));
+        assert!(rule.typ.as_rule_type_str().is_some());
+    }
+    assert!(rules.iter().any(|r| {
+        r.typ == FeatureType::HashAlgorithm
+            && r.name == "SHA1"
+            && r.level == rnp::SecurityLevel::Insecure
+    }));
+    assert!(ctx.security_rule_at(count).is_err());
+    assert!(!ctx.is_fips_mode_enabled().expect("fips query"));
+}
+
+#[test]
+fn security_rule_new_and_type_strings() {
+    let rule = rnp::SecurityRule::new(
+        rnp::SecurityLevel::Insecure,
+        rnp::SecurityFlags::SIGN_DATA,
+        FeatureType::HashAlgorithm,
+        "SHA1",
+    );
+    assert_eq!(rule.level, rnp::SecurityLevel::Insecure);
+    assert_eq!(rule.flags, rnp::SecurityFlags::SIGN_DATA);
+    assert_eq!(rule.typ, FeatureType::HashAlgorithm);
+    assert_eq!(rule.name, "SHA1");
+    assert_eq!(rule.from, 0);
+
+    assert_eq!(FeatureType::HashAlgorithm.as_rule_type_str(), Some("hash"));
+    assert_eq!(
+        FeatureType::SymmetricAlgorithm.as_rule_type_str(),
+        Some("symmetric")
+    );
+    assert_eq!(
+        FeatureType::PublicKeyAlgorithm.as_rule_type_str(),
+        Some("public-key")
+    );
+    assert_eq!(FeatureType::Curve.as_rule_type_str(), None);
+    assert_eq!(
+        FeatureType::from_rule_type_str("hash"),
+        Some(FeatureType::HashAlgorithm)
+    );
+    assert_eq!(
+        FeatureType::from_rule_type_str("symmetric"),
+        Some(FeatureType::SymmetricAlgorithm)
+    );
+    assert_eq!(
+        FeatureType::from_rule_type_str("public-key"),
+        Some(FeatureType::PublicKeyAlgorithm)
+    );
+    assert_eq!(FeatureType::from_rule_type_str("hash algorithm"), None);
+}
+
+#[test]
+fn security_flag_bits_match_rnp_constants() {
+    use rnp::SecurityFlags;
+    assert!(SecurityFlags::empty().is_empty());
+    assert_eq!(SecurityFlags::empty().bits(), 0);
+    assert_eq!(SecurityFlags::OVERRIDE.bits(), 1 << 0);
+    assert_eq!(SecurityFlags::VERIFY_KEY.bits(), 1 << 1);
+    assert_eq!(SecurityFlags::VERIFY_DATA.bits(), 1 << 2);
+    assert_eq!(SecurityFlags::SIGN_KEY.bits(), 1 << 3);
+    assert_eq!(SecurityFlags::SIGN_DATA.bits(), 1 << 4);
+    assert_eq!(SecurityFlags::ENCRYPT.bits(), 1 << 5);
+    assert_eq!(SecurityFlags::DECRYPT.bits(), 1 << 6);
+    assert_eq!(SecurityFlags::GENERATE_KEY.bits(), 1 << 7);
+    assert_eq!(SecurityFlags::REMOVE_ALL.bits(), 1 << 16);
+    let combined = SecurityFlags::OVERRIDE | SecurityFlags::SIGN_DATA;
+    assert_eq!(combined.bits(), (1 << 0) | (1 << 4));
+    assert_eq!(
+        combined & SecurityFlags::SIGN_DATA,
+        SecurityFlags::SIGN_DATA
+    );
+    assert!(combined.contains(SecurityFlags::SIGN_DATA));
+    assert!(!combined.contains(SecurityFlags::ENCRYPT));
+    assert!(!combined.is_empty());
+}

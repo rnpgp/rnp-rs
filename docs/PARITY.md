@@ -21,11 +21,11 @@ v0.18.1 and reported as 0.19.0-pre:
 |------------|-------|
 | declared   | 303   |
 | bound      | 303   |
-| exercised  | 288   |
-| excluded (documented below) | 15 |
+| exercised  | 291   |
+| excluded (documented below) | 12 |
 
-Every function is accounted for: 288 have a safe call site, 15 are
-consciously excluded with reasons (4 documented equivalents and the 11
+Every function is accounted for: 291 have a safe call site, 12 are
+consciously excluded with reasons (4 documented equivalents and the 8
 functions 0.19.0 adds, which are not wrapped yet). 0.19.0 also removed the
 two 0.18.1-only experimental SLH-DSA functions, so their exclusion entries
 are gone with them. Callback *typedefs*
@@ -57,9 +57,6 @@ are gone with them. Callback *typedefs*
 | `rnp_entropy_decode_human_readable` | Added in 0.19.0. Human-readable entropy is not wrapped yet. |
 | `rnp_entropy_encode_human_readable` | Added in 0.19.0. Human-readable entropy is not wrapped yet. |
 | `rnp_entropy_encoding_validate` | Added in 0.19.0. Human-readable entropy is not wrapped yet. |
-| `rnp_get_security_rule_at` | Added in 0.19.0. Security-rule enumeration is not wrapped yet. |
-| `rnp_get_security_rule_count` | Added in 0.19.0. Security-rule enumeration is not wrapped yet. |
-| `rnp_is_fips_mode_enabled` | Added in 0.19.0. FIPS mode needs the OpenSSL backend, which the vendored Botan build does not provide. |
 | `rnp_key_protect_ex` | Added in 0.19.0. `Key::protect` covers the 0.18.1 signature. |
 | `rnp_op_verify_set_output_limit` | Added in 0.19.0. Verification output limits are not wrapped yet. |
 | `rnp_uid_get_photo` | Added in 0.19.0. Photo user identifiers are not wrapped yet. |
@@ -91,7 +88,7 @@ pinned source (SLH-DSA parameter sets are chosen by algorithm name,
 | `rnp_locate_key`, `rnp_identifier_iterator_*` | `find_key` / `KeyIdentifier`, `IdentifierIterator` |
 | `rnp_enarmor`, `rnp_dearmor`, `rnp_guess_contents` | `enarmor` / `dearmor` / `guess_contents` |
 | `rnp_dump_*`, `*_to_json` | `dump` module |
-| `rnp_{add,get,remove}_security_rule` | `security` module |
+| `rnp_{add,get,remove}_security_rule`, `rnp_get_security_rule_{count,at}`, `rnp_is_fips_mode_enabled` | `security` module (`Context::security_rule*`, `is_fips_mode_enabled`) |
 | `rnp_version_*`, `rnp_backend_*` | `version` module (`rnp::version_string()`) |
 | `rnp_buffer_*` | internal (`ffi_safe`); `SecretString` for zero-on-drop secrets |
 | `rnp_enable_debug` / `rnp_disable_debug` | `enable_debug` / `disable_debug` (`version`) |

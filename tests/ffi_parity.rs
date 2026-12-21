@@ -45,18 +45,6 @@ const EXCLUDED: &[(&str, &str)] = &[
         "added in librnp 0.19.0; human-readable entropy is not wrapped yet",
     ),
     (
-        "rnp_get_security_rule_at",
-        "added in librnp 0.19.0; security-rule enumeration is not wrapped yet",
-    ),
-    (
-        "rnp_get_security_rule_count",
-        "added in librnp 0.19.0; security-rule enumeration is not wrapped yet",
-    ),
-    (
-        "rnp_is_fips_mode_enabled",
-        "added in librnp 0.19.0; FIPS mode needs the OpenSSL backend",
-    ),
-    (
         "rnp_key_protect_ex",
         "added in librnp 0.19.0; Key::protect covers the 0.18.1 signature",
     ),
