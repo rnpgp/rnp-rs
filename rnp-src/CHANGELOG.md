@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Other
+
+- Fix MSRV job and macos-15-intel leg by @[object]
+
 ### Fixed
 
 - Check out the pinned ref via FETCH_HEAD by @[object]

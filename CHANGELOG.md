@@ -10,6 +10,12 @@ are the detailed audit trail for each feature area.
 
 ## [Unreleased]
 
+### Other
+
+- Fix MSRV job and macos-15-intel leg by @[object]
+- Required semver-checks gate, coverage job, doc-link fixes ([#137](https://github.com/rnpgp/rnp-rs/pull/137)) by @[object]
+- Clean up dev dependencies by @[object]
+
 ### Fixed
 
 - Check out the pinned ref via FETCH_HEAD by @[object]
