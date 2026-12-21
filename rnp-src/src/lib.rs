@@ -60,10 +60,9 @@ pub const RNP_VERSION: &str = "0.19.0-pre";
 /// is the first 8 characters for a SHA and the sanitized tag otherwise (see
 /// [`rnp_ref_slug`]).
 ///
-/// The tree comes from git rather than a release tarball because GitHub's
-/// archive tarballs of a commit omit the `src/libsexpp` submodule librnp
-/// links. A release tag is fetched the same way; at final release time the
-/// pin can stay on the tag.
+/// Release tags use the release's source tarball, which includes the
+/// `src/libsexpp` submodule; commit SHAs (or a tag whose tarball cannot be
+/// fetched) fall back to a shallow git clone plus submodule update.
 ///
 /// To bump: update the ref to the new upstream commit or release tag, run the
 /// vendored and the vendored+pqc builds (the CI jobs "vendored",
@@ -378,6 +377,223 @@ pub struct Installed {
 // file copies (skipping the brittle `make install` step).
 // ---------------------------------------------------------------------
 
+// MSVC 19.52 tries to default-construct an empty visitor in
+// BOTAN_FFI_VISIT; captureless `[=]` lambdas fail to compile
+// (randombit/botan@83f7cd42, after 3.14.1). Patch the few affected
+// call sites in our private source copy before building.
+const MSVC_VISITOR_PATCHES: &[(&str, &str, &str)] = &[
+    (
+        "src/lib/ffi/ffi_cert.cpp",
+        "BOTAN_FFI_VISIT(cert, [=](const auto&",
+        "BOTAN_FFI_VISIT(cert, [](const auto&",
+    ),
+    (
+        "src/lib/ffi/ffi_cipher.cpp",
+        "BOTAN_FFI_VISIT(cipher, [=](const auto&",
+        "BOTAN_FFI_VISIT(cipher, [](const auto&",
+    ),
+    (
+        "src/lib/ffi/ffi_ec.cpp",
+        "BOTAN_FFI_VISIT(oid, [=](const auto&",
+        "BOTAN_FFI_VISIT(oid, [](const auto&",
+    ),
+    (
+        "src/lib/ffi/ffi_ec.cpp",
+        "BOTAN_FFI_VISIT(ec_point, [=](const auto&",
+        "BOTAN_FFI_VISIT(ec_point, [](const auto&",
+    ),
+    (
+        "src/lib/ffi/ffi_xof.cpp",
+        "BOTAN_FFI_VISIT(this_xof, [=](const auto&",
+        "BOTAN_FFI_VISIT(this_xof, [](const auto&",
+    ),
+];
+
+fn patch_msvc_botan_visitors(root: &Path) -> usize {
+    let mut patched = 0;
+    for (rel, from, to) in MSVC_VISITOR_PATCHES {
+        let path = root.join(rel);
+        let Ok(text) = fs::read_to_string(&path) else {
+            continue;
+        };
+        let count = text.matches(from).count();
+        if count > 0 {
+            fs::write(&path, text.replace(from, to))
+                .unwrap_or_else(|e| panic!("rnp-src: failed to patch {}: {e}", path.display()));
+            patched += count;
+        }
+    }
+    patched
+}
+
+fn find_bundled_botan_tarball() -> Option<PathBuf> {
+    let cargo_home = env::var_os("CARGO_HOME").map(PathBuf::from).or_else(|| {
+        env::var_os("USERPROFILE")
+            .or_else(|| env::var_os("HOME"))
+            .map(|home| PathBuf::from(home).join(".cargo"))
+    })?;
+    let registry_src = cargo_home.join("registry").join("src");
+    let version = botan_src::BOTAN_VERSION;
+    for index in fs::read_dir(registry_src).ok()? {
+        let Ok(index) = index else {
+            continue;
+        };
+        let tarball = index
+            .path()
+            .join(format!("botan-src-{version}"))
+            .join("vendor")
+            .join(format!("Botan-{version}.tar.xz"));
+        if tarball.is_file() {
+            return Some(tarball);
+        }
+    }
+    None
+}
+
+/// Extract the Botan source into a private cache and apply the MSVC
+/// visitor-lambda fix, returning the source root for `BOTAN_SRC_DIR`.
+fn prepare_msvc_botan_source(prefix: &Path) -> Option<PathBuf> {
+    if !target_is_msvc() || env::var_os("BOTAN_SRC_DIR").is_some() {
+        return None;
+    }
+    let cache = prefix.join("botan-src-patched");
+    let stamp = cache.join(".botan-version");
+    if fs::read_to_string(&stamp).ok().as_deref().map(str::trim) == Some(botan_src::BOTAN_VERSION) {
+        if let Some(top) = single_subdir(&cache) {
+            return Some(top);
+        }
+    }
+    let tarball = match env::var_os("BOTAN_SRC_TARBALL") {
+        Some(path) => PathBuf::from(path),
+        None => find_bundled_botan_tarball()?,
+    };
+    let _ = fs::remove_dir_all(&cache);
+    fs::create_dir_all(&cache).ok()?;
+    const EXTRACT: &str = "import sys, tarfile\n\
+        archive = tarfile.open(sys.argv[1])\n\
+        members = [m for m in archive.getmembers() if not (m.issym() or m.islnk())]\n\
+        archive.extractall(sys.argv[2], members=members)\n";
+    let status = Command::new("python3")
+        .args(["-c", EXTRACT])
+        .arg(&tarball)
+        .arg(&cache)
+        .status()
+        .ok()?;
+    if !status.success() {
+        eprintln!(
+            "rnp-src: could not extract Botan source tarball {}",
+            tarball.display()
+        );
+        return None;
+    }
+    let top = single_subdir(&cache)?;
+    let patched = patch_msvc_botan_visitors(&top);
+    eprintln!("rnp-src: patched {patched} MSVC Botan visitor lambdas");
+    fs::write(&stamp, botan_src::BOTAN_VERSION).ok();
+    Some(top)
+}
+
+// Keep in sync with build_botan's staging semantics. The cache shares one
+// compiled Botan prefix across every rnp-src build in the same Cargo target
+// directory (rebuilds, feature flavors, multiple vendored consumers), keyed
+// by version, target, compiler, and Botan configure environment.
+const BOTAN_CACHE_SCHEMA: &str = "rnp-src-botan-cache-1";
+
+fn botan_cache_root() -> Option<PathBuf> {
+    let out_dir = PathBuf::from(env::var_os("OUT_DIR")?);
+    // OUT_DIR = <target>/<profile>/build/<pkg>-<hash>/out
+    let target_dir = out_dir.ancestors().nth(4)?;
+    Some(target_dir.join("rnp-src-botan-cache"))
+}
+
+fn botan_cache_key() -> String {
+    use std::collections::hash_map::DefaultHasher;
+    use std::hash::{Hash, Hasher};
+    let mut vars: Vec<(String, String)> = env::vars()
+        .filter(|(key, _)| {
+            key.starts_with("BOTAN_CONFIGURE_")
+                || key.starts_with("BOTAN_SRC_")
+                || key.starts_with("CARGO_CFG_")
+                || matches!(
+                    key.as_str(),
+                    "PROFILE" | "DEBUG" | "OPT_LEVEL" | "CC" | "CXX"
+                )
+        })
+        .collect();
+    vars.sort();
+    let mut hasher = DefaultHasher::new();
+    BOTAN_CACHE_SCHEMA.hash(&mut hasher);
+    botan_src::BOTAN_VERSION.hash(&mut hasher);
+    vars.hash(&mut hasher);
+    let version = botan_src::BOTAN_VERSION.replace('.', "-");
+    format!("botan-{version}-{:016x}", hasher.finish())
+}
+
+fn botan_cache_lock(lock: &Path) -> bool {
+    let Some(parent) = lock.parent() else {
+        return false;
+    };
+    if fs::create_dir_all(parent).is_err() {
+        return false;
+    }
+    loop {
+        match fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(lock)
+        {
+            Ok(_) => return true,
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
+                let stale = fs::metadata(lock)
+                    .ok()
+                    .and_then(|meta| meta.modified().ok())
+                    .and_then(|time| time.elapsed().ok())
+                    .map(|elapsed| elapsed.as_secs() > 1800)
+                    .unwrap_or(false);
+                if stale {
+                    let _ = fs::remove_file(lock);
+                    continue;
+                }
+                std::thread::sleep(std::time::Duration::from_secs(1));
+            }
+            Err(_) => return false,
+        }
+    }
+}
+
+fn load_botan_cache(entry: &Path, botan_prefix: &Path) -> bool {
+    if !entry.join(".complete").is_file() {
+        return false;
+    }
+    if copy_dir_recursive(entry, botan_prefix).is_err() {
+        return false;
+    }
+    write_botan_cmake_config(botan_prefix);
+    true
+}
+
+fn save_botan_cache(entry: &Path, botan_prefix: &Path) {
+    let Some(parent) = entry.parent() else {
+        return;
+    };
+    if fs::create_dir_all(parent).is_err() {
+        return;
+    }
+    let tmp = PathBuf::from(format!("{}.tmp-{}", entry.display(), std::process::id()));
+    let _ = fs::remove_dir_all(&tmp);
+    if copy_dir_recursive(botan_prefix, &tmp).is_err() {
+        let _ = fs::remove_dir_all(&tmp);
+        return;
+    }
+    if fs::write(tmp.join(".complete"), botan_src::BOTAN_VERSION).is_err() {
+        let _ = fs::remove_dir_all(&tmp);
+        return;
+    }
+    if fs::rename(&tmp, entry).is_err() {
+        let _ = fs::remove_dir_all(&tmp);
+    }
+}
+
 fn build_botan(prefix: &Path) -> PathBuf {
     let botan_prefix = prefix.join("botan");
     fs::create_dir_all(botan_prefix.join("lib")).ok();
@@ -392,6 +608,43 @@ fn build_botan(prefix: &Path) -> PathBuf {
         // SAFETY: a cargo build script is single-threaded at this point —
         // nothing else can be reading the environment concurrently.
         unsafe { env::set_var("BOTAN_CONFIGURE_MSVC_RUNTIME", "MT") };
+    }
+
+    let cache_entry = botan_cache_root().map(|root| root.join(botan_cache_key()));
+    if let Some(entry) = &cache_entry {
+        if load_botan_cache(entry, &botan_prefix) {
+            eprintln!("rnp-src: reusing cached Botan build at {}", entry.display());
+            return botan_prefix;
+        }
+    }
+    let mut cache_lock = None;
+    if let Some(entry) = &cache_entry {
+        let lock_path = entry.parent().map(|parent| {
+            parent.join(format!(
+                "{}.lock",
+                entry.file_name().unwrap().to_string_lossy()
+            ))
+        });
+        if let Some(lock_path) = lock_path {
+            if botan_cache_lock(&lock_path) {
+                if load_botan_cache(entry, &botan_prefix) {
+                    let _ = fs::remove_file(&lock_path);
+                    eprintln!("rnp-src: reusing cached Botan build at {}", entry.display());
+                    return botan_prefix;
+                }
+                cache_lock = Some(lock_path);
+            }
+        }
+    }
+
+    if let Some(patched_src) = prepare_msvc_botan_source(&botan_prefix) {
+        // SAFETY: same single-threaded build-script context, before the
+        // botan-src build reads BOTAN_SRC_DIR.
+        unsafe { env::set_var("BOTAN_SRC_DIR", &patched_src) };
+        eprintln!(
+            "rnp-src: using patched Botan source at {}",
+            patched_src.display()
+        );
     }
 
     let (botan_build_dir, _botan_include_dir) = botan_src::build();
@@ -435,6 +688,11 @@ fn build_botan(prefix: &Path) -> PathBuf {
     // Generate BotanConfig.cmake from a template. See
     // rnp-src/botan/BotanConfig.cmake.in.
     write_botan_cmake_config(&botan_prefix);
+
+    if let (Some(entry), Some(lock_path)) = (&cache_entry, &cache_lock) {
+        save_botan_cache(entry, &botan_prefix);
+        let _ = fs::remove_file(lock_path);
+    }
 
     eprintln!("rnp-src: botan install prefix = {}", botan_prefix.display());
     botan_prefix
@@ -877,11 +1135,17 @@ fn build_bzip2_msvc(bzip2_src: &Path, prefix: &Path) {
 /// Check out the pinned librnp source tree ([`RNP_REF`]) — one source for
 /// every flavor.
 ///
-/// The tree comes from git, not a tarball: GitHub's archive tarballs of a
-/// commit omit the `src/libsexpp` submodule librnp links. [`RNP_REF`] may be
-/// a commit SHA or a release tag; both are fetched and checked out with the
-/// same commands.
+/// Release tags use the release's source tarball, which bundles the
+/// `src/libsexpp` submodule and needs no git; commit SHAs (or a tag whose
+/// tarball cannot be fetched) fall back to a shallow git clone plus
+/// submodule update.
 fn prepare_librnp_source(src_dir: &Path) -> PathBuf {
+    if RNP_REF.starts_with('v') {
+        if let Some(release_src) = prepare_librnp_release(src_dir) {
+            return release_src;
+        }
+        eprintln!("rnp-src: release source tarball unavailable for {RNP_REF}; falling back to git");
+    }
     let rnp_src = src_dir.join("rnp-src");
     if !rnp_src.exists() {
         eprintln!("rnp-src: cloning librnp (shallow)...");
@@ -932,6 +1196,39 @@ fn prepare_librnp_source(src_dir: &Path) -> PathBuf {
     eprintln!("rnp-src: librnp source at {RNP_REF}");
 
     rnp_src
+}
+
+/// Fetch and extract the librnp release source tarball for a release tag.
+/// Returns `None` when the download fails so the caller can fall back to git.
+fn prepare_librnp_release(src_dir: &Path) -> Option<PathBuf> {
+    let extract_root = src_dir.join("rnp-release");
+    let stamp = extract_root.join(".rnp-ref");
+    if fs::read_to_string(&stamp).ok().as_deref().map(str::trim) == Some(RNP_REF) {
+        if let Some(top) = single_subdir(&extract_root) {
+            eprintln!("rnp-src: librnp release source at {RNP_REF} (cached)");
+            return Some(top);
+        }
+    }
+    let url =
+        format!("https://github.com/rnpgp/rnp/releases/download/{RNP_REF}/rnp-{RNP_REF}.tar.gz");
+    let bytes = download_with_retries(&url)?;
+    let _ = fs::remove_dir_all(&extract_root);
+    fs::create_dir_all(&extract_root).ok()?;
+    extract_tarball_from(&bytes, &extract_root, &url);
+    fs::write(&stamp, RNP_REF).ok();
+    let top = single_subdir(&extract_root)?;
+    eprintln!("rnp-src: librnp release source at {RNP_REF}");
+    Some(top)
+}
+
+fn single_subdir(root: &Path) -> Option<PathBuf> {
+    let mut dirs = fs::read_dir(root)
+        .ok()?
+        .filter_map(Result::ok)
+        .map(|entry| entry.path())
+        .filter(|path| path.is_dir());
+    let first = dirs.next()?;
+    dirs.next().is_none().then_some(first)
 }
 
 fn build_librnp(src_dir: &Path, prefix: &Path, deps: &Deps, botan_prefix: &Path) {
@@ -1002,8 +1299,35 @@ fn build_librnp(src_dir: &Path, prefix: &Path, deps: &Deps, botan_prefix: &Path)
         // against foreign headers while we link our Botan — a silent C++
         // ABI mismatch that crashes with garbage virtual dispatch
         // (rnpgp/rnp-rs#100).
-        format!("-DBOTAN_ROOT_DIR={}", botan_prefix.display()),
+        format!(
+            "-DBOTAN_ROOT_DIR={}",
+            botan_prefix.display().to_string().replace('\\', "/")
+        ),
         "-DBOTAN_USE_PKGCONFIG=OFF".to_string(),
+        // Seed FindBotan's cache entries directly as well. Cross toolchains
+        // with CMAKE_FIND_ROOT_PATH can re-root the find_path/find_library
+        // hints and silently leave Botan_FOUND false — which turns
+        // ENABLE_CRYPTO_REFRESH off and links a featureless librnp
+        // (aarch64-pc-windows-msvc cross builds, rnpgp/rnp-rs#146).
+        // Pre-set cache entries skip the searches.
+        format!(
+            "-DBOTAN_INCLUDE_DIR:PATH={}",
+            botan_prefix
+                .join("include")
+                .join("botan-3")
+                .display()
+                .to_string()
+                .replace('\\', "/")
+        ),
+        format!(
+            "-DBOTAN_LIBRARY:FILEPATH={}",
+            botan_prefix
+                .join("lib")
+                .join("libbotan-3.a")
+                .display()
+                .to_string()
+                .replace('\\', "/")
+        ),
     ]);
 
     if let Some(compat) = &msvc_compat {

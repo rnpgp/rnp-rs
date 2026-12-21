@@ -80,6 +80,8 @@ pqc = ["crypto-refresh", "rnp-sys/pqc"]
 crypto-refresh = ["rnp-sys/crypto-refresh"]
 # Enable `Context::set_log_fd` / `set_log_file`.
 logging = []
+# Retained as a no-op for semver compatibility; cross-validation tests use rnp-sexp.
+cross-validation = []
 
 [lib]
 name = "rnp"
