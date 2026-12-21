@@ -458,10 +458,10 @@ fn prepare_msvc_botan_source(prefix: &Path) -> Option<PathBuf> {
     }
     let cache = prefix.join("botan-src-patched");
     let stamp = cache.join(".botan-version");
-    if fs::read_to_string(&stamp).ok().as_deref().map(str::trim) == Some(botan_src::BOTAN_VERSION) {
-        if let Some(top) = single_subdir(&cache) {
-            return Some(top);
-        }
+    if fs::read_to_string(&stamp).ok().as_deref().map(str::trim) == Some(botan_src::BOTAN_VERSION)
+        && let Some(top) = single_subdir(&cache)
+    {
+        return Some(top);
     }
     let tarball = match env::var_os("BOTAN_SRC_TARBALL") {
         Some(path) => PathBuf::from(path),
@@ -611,11 +611,11 @@ fn build_botan(prefix: &Path) -> PathBuf {
     }
 
     let cache_entry = botan_cache_root().map(|root| root.join(botan_cache_key()));
-    if let Some(entry) = &cache_entry {
-        if load_botan_cache(entry, &botan_prefix) {
-            eprintln!("rnp-src: reusing cached Botan build at {}", entry.display());
-            return botan_prefix;
-        }
+    if let Some(entry) = &cache_entry
+        && load_botan_cache(entry, &botan_prefix)
+    {
+        eprintln!("rnp-src: reusing cached Botan build at {}", entry.display());
+        return botan_prefix;
     }
     let mut cache_lock = None;
     if let Some(entry) = &cache_entry {
@@ -625,15 +625,15 @@ fn build_botan(prefix: &Path) -> PathBuf {
                 entry.file_name().unwrap().to_string_lossy()
             ))
         });
-        if let Some(lock_path) = lock_path {
-            if botan_cache_lock(&lock_path) {
-                if load_botan_cache(entry, &botan_prefix) {
-                    let _ = fs::remove_file(&lock_path);
-                    eprintln!("rnp-src: reusing cached Botan build at {}", entry.display());
-                    return botan_prefix;
-                }
-                cache_lock = Some(lock_path);
+        if let Some(lock_path) = lock_path
+            && botan_cache_lock(&lock_path)
+        {
+            if load_botan_cache(entry, &botan_prefix) {
+                let _ = fs::remove_file(&lock_path);
+                eprintln!("rnp-src: reusing cached Botan build at {}", entry.display());
+                return botan_prefix;
             }
+            cache_lock = Some(lock_path);
         }
     }
 
@@ -1203,11 +1203,11 @@ fn prepare_librnp_source(src_dir: &Path) -> PathBuf {
 fn prepare_librnp_release(src_dir: &Path) -> Option<PathBuf> {
     let extract_root = src_dir.join("rnp-release");
     let stamp = extract_root.join(".rnp-ref");
-    if fs::read_to_string(&stamp).ok().as_deref().map(str::trim) == Some(RNP_REF) {
-        if let Some(top) = single_subdir(&extract_root) {
-            eprintln!("rnp-src: librnp release source at {RNP_REF} (cached)");
-            return Some(top);
-        }
+    if fs::read_to_string(&stamp).ok().as_deref().map(str::trim) == Some(RNP_REF)
+        && let Some(top) = single_subdir(&extract_root)
+    {
+        eprintln!("rnp-src: librnp release source at {RNP_REF} (cached)");
+        return Some(top);
     }
     let url =
         format!("https://github.com/rnpgp/rnp/releases/download/{RNP_REF}/rnp-{RNP_REF}.tar.gz");
