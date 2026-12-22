@@ -379,35 +379,62 @@ pub struct Installed {
 
 // MSVC 19.52 tries to default-construct an empty visitor in
 // BOTAN_FFI_VISIT; captureless `[=]` lambdas fail to compile
-// (randombit/botan@83f7cd42, after 3.14.1). Patch the few affected
-// call sites in our private source copy before building.
+// (randombit/botan@83f7cd42, after 3.14.1). Patch the exact upstream call
+// sites and the ffi_util.h static_assert in our private source copy before
+// building; prefix-based replacements also match capturing lambdas and break
+// the build (rnpgp/rnp-rs#155).
 const MSVC_VISITOR_PATCHES: &[(&str, &str, &str)] = &[
     (
         "src/lib/ffi/ffi_cert.cpp",
-        "BOTAN_FFI_VISIT(cert, [=](const auto&",
-        "BOTAN_FFI_VISIT(cert, [](const auto&",
+        "return BOTAN_FFI_VISIT(cert, [=](const auto& c) { return c.is_CA_cert() ? 1 : 0; });",
+        "return BOTAN_FFI_VISIT(cert, [](const auto& c) { return c.is_CA_cert() ? 1 : 0; });",
     ),
     (
         "src/lib/ffi/ffi_cipher.cpp",
-        "BOTAN_FFI_VISIT(cipher, [=](const auto&",
-        "BOTAN_FFI_VISIT(cipher, [](const auto&",
+        "return BOTAN_FFI_VISIT(cipher, [=](const auto& c) { return c.authenticated() ? 1 : 0; });",
+        "return BOTAN_FFI_VISIT(cipher, [](const auto& c) { return c.authenticated() ? 1 : 0; });",
+    ),
+    (
+        "src/lib/ffi/ffi_cipher.cpp",
+        "return BOTAN_FFI_VISIT(cipher, [=](const auto& c) { return c.requires_entire_message() ? 1 : 0; });",
+        "return BOTAN_FFI_VISIT(cipher, [](const auto& c) { return c.requires_entire_message() ? 1 : 0; });",
     ),
     (
         "src/lib/ffi/ffi_ec.cpp",
-        "BOTAN_FFI_VISIT(oid, [=](const auto&",
-        "BOTAN_FFI_VISIT(oid, [](const auto&",
+        "return BOTAN_FFI_VISIT(oid, [=](const auto& o) -> int { return Botan::EC_Group::unregister(o) ? 1 : 0; });",
+        "return BOTAN_FFI_VISIT(oid, [](const auto& o) -> int { return Botan::EC_Group::unregister(o) ? 1 : 0; });",
     ),
     (
         "src/lib/ffi/ffi_ec.cpp",
-        "BOTAN_FFI_VISIT(ec_point, [=](const auto&",
-        "BOTAN_FFI_VISIT(ec_point, [](const auto&",
+        "return BOTAN_FFI_VISIT(ec_point, [=](const auto& p) -> int { return p.is_identity() ? 1 : 0; });",
+        "return BOTAN_FFI_VISIT(ec_point, [](const auto& p) -> int { return p.is_identity() ? 1 : 0; });",
     ),
     (
         "src/lib/ffi/ffi_xof.cpp",
-        "BOTAN_FFI_VISIT(this_xof, [=](const auto&",
-        "BOTAN_FFI_VISIT(this_xof, [](const auto&",
+        "return BOTAN_FFI_VISIT(this_xof, [=](const auto& xof) { return xof.accepts_input() ? 1 : 0; });",
+        "return BOTAN_FFI_VISIT(this_xof, [](const auto& xof) { return xof.accepts_input() ? 1 : 0; });",
+    ),
+    (
+        "src/lib/ffi/ffi_util.h",
+        concat!(
+            "int botan_ffi_visit(HandleT* o, VisitorFnT func, const char* func_name) {\n",
+            "   if(!o) {",
+        ),
+        concat!(
+            "int botan_ffi_visit(HandleT* o, VisitorFnT func, const char* func_name) {\n",
+            "   // MSVC 19.52 tries to default construct an empty visitor when it is named\n",
+            "   // in the decltype below, so a lambda like [=] which captures nothing fails\n",
+            "   static_assert(!std::is_empty_v<VisitorFnT> || std::is_default_constructible_v<VisitorFnT>,\n",
+            "                 \"A visitor which captures nothing must use [] rather than [=] or [&]\");\n",
+            "\n",
+            "   if(!o) {",
+        ),
     ),
 ];
+
+// Bump whenever MSVC_VISITOR_PATCHES changes so an already-populated
+// botan-src-patched cache is re-extracted instead of reusing the old patch.
+const MSVC_VISITOR_PATCH_REVISION: &str = "2";
 
 fn patch_msvc_botan_visitors(root: &Path) -> usize {
     let mut patched = 0;
@@ -458,7 +485,12 @@ fn prepare_msvc_botan_source(prefix: &Path) -> Option<PathBuf> {
     }
     let cache = prefix.join("botan-src-patched");
     let stamp = cache.join(".botan-version");
-    if fs::read_to_string(&stamp).ok().as_deref().map(str::trim) == Some(botan_src::BOTAN_VERSION)
+    let stamp_value = format!(
+        "{}-{}",
+        botan_src::BOTAN_VERSION,
+        MSVC_VISITOR_PATCH_REVISION
+    );
+    if fs::read_to_string(&stamp).ok().as_deref().map(str::trim) == Some(stamp_value.as_str())
         && let Some(top) = single_subdir(&cache)
     {
         return Some(top);
@@ -488,8 +520,8 @@ fn prepare_msvc_botan_source(prefix: &Path) -> Option<PathBuf> {
     }
     let top = single_subdir(&cache)?;
     let patched = patch_msvc_botan_visitors(&top);
-    eprintln!("rnp-src: patched {patched} MSVC Botan visitor lambdas");
-    fs::write(&stamp, botan_src::BOTAN_VERSION).ok();
+    eprintln!("rnp-src: patched {patched} MSVC Botan visitor sites");
+    fs::write(&stamp, stamp_value).ok();
     Some(top)
 }
 
