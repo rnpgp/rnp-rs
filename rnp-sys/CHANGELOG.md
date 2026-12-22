@@ -11,6 +11,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Updated the following local packages: rnp-src by @[object]
 
+### Other
+
+- Updated the following local packages: rnp-src by @[object]
+
 ### Fixed
 
 - Select the pregenerated bindings by the pinned librnp version by @[object]
