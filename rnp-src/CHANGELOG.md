@@ -9,6 +9,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Stop the MSVC visitor patch from rewriting capturing lambdas by @[object]
+
+### Fixed
+
 - Collapse collapsible ifs flagged by clippy by @[object]
 
 ### Fixed
