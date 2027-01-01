@@ -2,7 +2,9 @@
 # See: https://github.com/crate-ci/typos
 
 [files]
-extend-exclude = ["target/", ".git/", "vendor/", "TODO.roadmap/"]
+# conformance/v1/ holds OpenPGP test vectors (armored keys, signatures and
+# ciphertexts) whose base64 payloads are data, not prose.
+extend-exclude = ["target/", ".git/", "vendor/", "TODO.roadmap/", "conformance/v1/"]
 
 [default.extend-words]
 # Project-specific terms
