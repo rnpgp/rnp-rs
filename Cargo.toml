@@ -21,6 +21,7 @@ include = [
     "examples/*.rs",
     "tests/*.rs",
     "tests/common/*.rs",
+    "tests/data/*.asc",
     "benches/*.rs",
     "Cargo.toml",
     "README.md",

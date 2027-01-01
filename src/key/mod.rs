@@ -57,6 +57,8 @@ mod inspection;
 
 mod mutation;
 pub(crate) use mutation::export_revocation_impl;
-pub use mutation::{AddUidOptions, ProtectOptions, RevocationCode, RevocationReason};
+pub use mutation::{
+    AddUidOptions, ProtectExOptions, ProtectOptions, RevocationCode, RevocationReason, S2kType,
+};
 
 mod lookup;

@@ -22,32 +22,6 @@ use std::path::{Path, PathBuf};
 /// below fails — once the function is wrapped, or once the pinned librnp
 /// stops declaring it.
 const EXCLUDED: &[(&str, &str)] = &[
-    // Added in librnp 0.19.0 (the pinned source). Not wrapped yet; the
-    // audit fails here if one of them disappears from the pinned headers.
-    (
-        "rnp_backup_archive_create",
-        "added in librnp 0.19.0; key backup archives are not wrapped yet",
-    ),
-    (
-        "rnp_backup_archive_load",
-        "added in librnp 0.19.0; key backup archives are not wrapped yet",
-    ),
-    (
-        "rnp_entropy_decode_human_readable",
-        "added in librnp 0.19.0; human-readable entropy is not wrapped yet",
-    ),
-    (
-        "rnp_entropy_encode_human_readable",
-        "added in librnp 0.19.0; human-readable entropy is not wrapped yet",
-    ),
-    (
-        "rnp_entropy_encoding_validate",
-        "added in librnp 0.19.0; human-readable entropy is not wrapped yet",
-    ),
-    (
-        "rnp_key_protect_ex",
-        "added in librnp 0.19.0; Key::protect covers the 0.18.1 signature",
-    ),
     // KeyBuilder defers every setter to build time and replays its own
     // vectors, so clearing a vector is exactly the C-side clear; calling
     // these on the builder's op would be a no-op by construction.
@@ -66,14 +40,6 @@ const EXCLUDED: &[(&str, &str)] = &[
     (
         "rnp_op_generate_clear_usage",
         "equivalent: KeyBuilder::clear_usage clears the local vector",
-    ),
-    (
-        "rnp_op_verify_set_output_limit",
-        "added in librnp 0.19.0; verification output limits are not wrapped yet",
-    ),
-    (
-        "rnp_uid_get_photo",
-        "added in librnp 0.19.0; photo user identifiers are not wrapped yet",
     ),
 ];
 

@@ -31,6 +31,43 @@ impl UidType {
     }
 }
 
+/// Detected image format of a photo user attribute, as returned by
+/// [`Uid::photo`]. Wraps the `RNP_PHOTO_FORMAT_*` constants.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PhotoFormat {
+    /// No recognized image magic; the bytes are still returned.
+    Unknown,
+    /// JPEG image (magic `FF D8 FF`).
+    Jpeg,
+    /// PNG image (magic `89 50 4E 47`).
+    Png,
+    /// A format value this crate does not know about.
+    Other(u32),
+}
+
+impl PhotoFormat {
+    pub(crate) fn from_raw(raw: u32) -> Self {
+        if raw == ffi::RNP_PHOTO_FORMAT_JPEG as u32 {
+            PhotoFormat::Jpeg
+        } else if raw == ffi::RNP_PHOTO_FORMAT_PNG as u32 {
+            PhotoFormat::Png
+        } else if raw == ffi::RNP_PHOTO_FORMAT_UNKNOWN as u32 {
+            PhotoFormat::Unknown
+        } else {
+            PhotoFormat::Other(raw)
+        }
+    }
+}
+
+/// A photo extracted from a User Attribute UID by [`Uid::photo`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Photo {
+    /// Format detected from the image bytes' magic header.
+    pub format: PhotoFormat,
+    /// Raw image bytes (no User Attribute subpacket framing).
+    pub data: Vec<u8>,
+}
+
 /// Borrowed handle to a user ID on a [`Key`](crate::Key).
 ///
 /// Borrows the key for at most its lifetime. Destroyed on drop via
@@ -74,6 +111,39 @@ impl<'key> Uid<'key> {
     pub fn data_string(&self) -> Result<String> {
         let bytes = self.data()?;
         Ok(String::from_utf8_lossy(&bytes).into_owned())
+    }
+
+    /// Extract the photo image from a User Attribute UID.
+    ///
+    /// Wraps `rnp_uid_get_photo`. The format is detected from the image
+    /// bytes' magic header, not the User Attribute header. Returns
+    /// [`ErrorKind::BadParameters`](crate::ErrorKind::BadParameters) if this
+    /// UID is not a User Attribute packet, and
+    /// [`ErrorKind::BadState`](crate::ErrorKind::BadState) if the attribute
+    /// body is malformed or contains no image subpacket.
+    pub fn photo(&self) -> Result<Photo> {
+        let mut format: u32 = 0;
+        let mut ptr: *mut std::os::raw::c_void = ptr::null_mut();
+        let mut len: usize = 0;
+        unsafe {
+            check(ffi::rnp_uid_get_photo(
+                self.handle,
+                &mut format,
+                &mut ptr,
+                &mut len,
+            ))?;
+            let data = if ptr.is_null() {
+                Vec::new()
+            } else {
+                let v = std::slice::from_raw_parts(ptr as *const u8, len).to_vec();
+                ffi::rnp_buffer_destroy(ptr);
+                v
+            };
+            Ok(Photo {
+                format: PhotoFormat::from_raw(format),
+                data,
+            })
+        }
     }
 
     /// True if this UID is marked as the primary UID on the key.

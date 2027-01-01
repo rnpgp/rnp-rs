@@ -112,8 +112,8 @@
 //! ## Status
 //!
 //! This crate exercises the public functions librnp declares in `rnp.h`
-//! (the 293 of 0.18.1, plus most of what 0.19.0 adds; the remainder are
-//! documented equivalents or listed as not wrapped yet; see
+//! (the pinned 0.19.0-pre surface: 299 of 303 functions have a safe call
+//! site and the remaining 4 are documented builder equivalents; see
 //! [`docs/PARITY.md`](https://github.com/rnpgp/rnp-rs/blob/main/docs/PARITY.md)
 //! for the per-function mapping and the audit that keeps it true). The
 //! per-phase TODO files in
@@ -130,10 +130,12 @@
 
 pub mod algorithm;
 pub mod armor;
+pub mod backup;
 pub mod callbacks;
 pub mod context;
 pub mod dump;
 pub mod encrypt;
+pub mod entropy;
 pub mod error;
 pub mod ffi;
 pub mod ffi_safe;
@@ -156,6 +158,10 @@ pub use algorithm::{Algorithm, Cipher, Compression, Curve, Hash, KeyUsage};
 #[cfg(feature = "pqc")]
 pub use algorithm::{PqcAlgorithm, librnp_supports_pqc};
 pub use armor::{ContentType, armor_bytes, dearmor, dearmor_bytes, enarmor, guess_contents};
+pub use backup::{
+    BackupArchiveParams, create_backup_archive, create_backup_archive_to, load_backup_archive,
+    load_backup_archive_from_input,
+};
 pub use callbacks::{KeyProvider, KeyRequestOutcome, PasswordProvider, RequestedKeyType};
 pub use context::{Context, KeyringFormat};
 pub use dump::{
@@ -167,8 +173,14 @@ pub use encrypt::{
     AddPasswordOptions, AeadType, DecryptResult, Decryptor, EncryptFlags, Encryptor, decrypt,
     decrypt_from_input, decrypt_to,
 };
+pub use entropy::{
+    EncodedEntropy, EntropyEncodingParams, decode_human_readable, encode_human_readable,
+    validate_human_readable,
+};
 pub use error::{Error, ErrorKind, Result, from_rnp_code, unknown_variant};
-pub use key::{AddUidOptions, ProtectOptions, RevocationCode, RevocationReason};
+pub use key::{
+    AddUidOptions, ProtectExOptions, ProtectOptions, RevocationCode, RevocationReason, S2kType,
+};
 pub use key::{
     ExportFlags, Key, KeyIdentifier, LoadSaveFlags, RemoveFlags, RemoveSignaturesFlags, UnloadFlags,
 };
@@ -196,7 +208,7 @@ pub use signature::{
 };
 pub use signature_handle::{Signature, SignatureType, Subpacket, SubpacketType};
 pub use subkey::Subkey;
-pub use uid::{Uid, UidType};
+pub use uid::{Photo, PhotoFormat, Uid, UidType};
 pub use verify::{
     FileInfo, Recipient, SignatureStatus, Symenc, VerifyFlags, VerifyOp, VerifyResult,
     VerifySignature,
