@@ -70,21 +70,56 @@
 //! # Ok::<(), rnp::Error>(())
 //! ```
 //!
-//! ## Streaming
+//! ## Streaming signing and verification
 //!
-//! Any [`std::io::Read`] plugs in via [`Input::from_reader`] and any
-//! [`std::io::Write`] via [`Output::to_writer`], so large or non-seekable
-//! data is processed without buffering it in memory:
+//! [`Signer::from_reader`] and [`Signer::build_to_writer`] stream a message
+//! from any [`std::io::Read`] into any [`std::io::Write`], and
+//! [`StreamVerifier`] does the same for inline verification (writing the
+//! plaintext) and detached verification (reading the message). Both return a
+//! [`StreamOutcome`] that always hands the caller's writer back together
+//! with the operation result, cumulative [`StreamStats`], and librnp's
+//! discard request. [`StreamConfig`] is the typed configuration builder for
+//! buffer sizes and progress callbacks; see the [`streaming`] module docs
+//! for the exact buffering, error, and progress semantics.
 //!
 //! ```no_run
-//! # use rnp::{Context, Decryptor, Encryptor, Input, KeyBuilder, KeyUsage, Output, algorithm::Algorithm};
+//! use std::io::Cursor;
+//! use rnp::{Algorithm, Context, Hash, KeyBuilder, KeyUsage, Mode, Signer, StreamConfig};
+//!
+//! let ctx = Context::new()?;
+//! let key = KeyBuilder::new(Algorithm::Rsa)
+//!     .bits(2048)
+//!     .userid("alice <alice@example.com>")
+//!     .hash(Hash::Sha256)
+//!     .add_usage(KeyUsage::Sign)
+//!     .build(&ctx)?;
+//!
+//! let outcome = Signer::from_reader(&ctx, Cursor::new(b"hello".to_vec()), Mode::Inline)?
+//!     .add_signer(&key)
+//!     .build_to_writer(
+//!         Cursor::new(Vec::new()),
+//!         StreamConfig::new().buffer_size(64 * 1024).progress(|stats| {
+//!             let _ = (stats.bytes_read, stats.bytes_written);
+//!         }),
+//!     );
+//! outcome.result?;
+//! let signed = outcome.writer.into_inner();
+//! # Ok::<(), rnp::Error>(())
+//! ```
+//!
+//! Any [`std::io::Read`] also plugs into lower-level operations via
+//! [`Input::from_reader`] and any [`std::io::Write`] via
+//! [`Output::to_writer`], so encryption and keyring operations stream too:
+//!
+//! ```no_run
+//! # use rnp::{Context, Encryptor, Input, KeyBuilder, KeyUsage, Output, algorithm::Algorithm};
 //! # let ctx = Context::new()?;
 //! # let key = KeyBuilder::new(Algorithm::Rsa).bits(2048)
 //! #     .userid("enc <enc@example.com>").add_usage(KeyUsage::EncryptComms)
 //! #     .build(&ctx)?;
 //! let input = Input::from_reader(network_stream())?;
 //! let mut output = Output::to_writer(tcp_sink())?;
-//! Encryptor::new_with_input(&ctx, input)?.add_recipient(&key).build(&mut output)?;
+//! Encryptor::new(&ctx, input)?.add_recipient(&key).build(&mut output)?;
 //! # fn network_stream() -> impl std::io::Read { std::io::empty() }
 //! # fn tcp_sink() -> impl std::io::Write { std::io::sink() }
 //! # Ok::<(), rnp::Error>(())
@@ -92,6 +127,29 @@
 //!
 //! Readers and writers are read and written lazily while the operation
 //! runs; a failed stream surfaces its original [`std::io::Error`].
+//!
+//! ## Async (`tokio` feature)
+//!
+//! Enabling the `tokio` Cargo feature adds the `rnp::tokio` module: async
+//! wrappers for signing, verification, and streaming over Tokio's
+//! `AsyncRead` / `AsyncWrite` traits. The wrappers borrow the `!Send`
+//! librnp handles and run each operation inside `tokio::task::block_in_place`
+//! on a multi-thread runtime; see the `rnp::tokio` module documentation for
+//! runtime requirements and the streaming examples.
+//!
+//! ```no_run
+//! # use rnp::{Algorithm, Context, Hash, KeyBuilder, KeyUsage};
+//! # async fn demo() -> Result<(), rnp::Error> {
+//! # let ctx = Context::new()?;
+//! # let key = KeyBuilder::new(Algorithm::Rsa).bits(2048)
+//! #     .userid("alice <alice@example.com>").hash(Hash::Sha256)
+//! #     .add_usage(KeyUsage::Sign).build(&ctx)?;
+//! let signed = rnp::tokio::sign(&ctx, b"hello", &key).await?;
+//! let result = rnp::tokio::verify(&ctx, &signed).await?;
+//! assert!(result.any_valid()?);
+//! # Ok(())
+//! # }
+//! ```
 //!
 //! ## Cargo features
 //!
@@ -108,6 +166,7 @@
 )]
 //! | `crypto-refresh` | Expose v6 keys, crypto-refresh algorithms, and v6 PKESK/SKESK. Builds librnp with `ENABLE_CRYPTO_REFRESH=ON`. |
 //! | `logging` | Gate `Context::set_log_fd` / `set_log_file`. |
+//! | `tokio` | Add the `rnp::tokio` async wrappers for sign, verify, and streaming operations. |
 //!
 //! ## Status
 //!
@@ -147,7 +206,10 @@ pub mod security;
 pub mod signature;
 pub mod signature_handle;
 pub mod strconv;
+pub mod streaming;
 pub mod subkey;
+#[cfg(feature = "tokio")]
+pub mod tokio;
 pub mod uid;
 pub mod verify;
 pub mod version;
@@ -195,6 +257,7 @@ pub use signature::{
     sign_cleartext, sign_detached, verify, verify_detached,
 };
 pub use signature_handle::{Signature, SignatureType, Subpacket, SubpacketType};
+pub use streaming::{StreamConfig, StreamOutcome, StreamStats, StreamVerifier};
 pub use subkey::Subkey;
 pub use uid::{Uid, UidType};
 pub use verify::{

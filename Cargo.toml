@@ -46,11 +46,28 @@ snafu = "0.9"
 # Raw FFI layer (botan-rs pattern: rnp-src : botan-src, rnp-sys : botan-sys,
 # this crate : botan). All build/link logic lives in rnp-sys.
 rnp-sys = { version = "0.1", path = "rnp-sys" }
+# Optional Tokio integration for the `tokio` feature. The async wrappers run
+# librnp's synchronous operations inside `block_in_place`; no macros or net
+# stack are needed by the library itself.
+tokio = { version = "1", optional = true, default-features = false, features = [
+    "rt",
+    "rt-multi-thread",
+    "io-util",
+] }
 
 [dev-dependencies]
 proptest = "1"
 criterion = "0.8"
 rnp-sexp = "0.1"
+tokio = { version = "1", default-features = false, features = [
+    "rt",
+    "rt-multi-thread",
+    "io-util",
+] }
+
+[[example]]
+name = "async_sign_verify"
+required-features = ["tokio"]
 
 [[bench]]
 name = "sign_verify"
@@ -82,6 +99,10 @@ crypto-refresh = ["rnp-sys/crypto-refresh"]
 logging = []
 # Retained as a no-op for semver compatibility; cross-validation tests use rnp-sexp.
 cross-validation = []
+# Async wrappers over Tokio (`rnp::tokio`) for sign/verify and streaming
+# operations. Runs librnp inside `tokio::task::block_in_place`; see the
+# module docs for runtime requirements.
+tokio = ["dep:tokio"]
 
 [lib]
 name = "rnp"

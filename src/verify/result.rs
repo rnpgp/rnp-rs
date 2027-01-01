@@ -33,6 +33,13 @@ impl<'ctx> VerifyResult<'ctx> {
         self.ctx
     }
 
+    /// Take ownership of the output stream. The op has already finished
+    /// executing, so no further writes occur; destroying this output closes
+    /// the stream (flushing a writer-backed stream on success).
+    pub(crate) fn take_output(&mut self) -> Option<Output> {
+        self._output.take()
+    }
+
     /// Number of signatures found in the verified stream.
     pub fn signature_count(&self) -> Result<usize> {
         call_for_usize(|out| unsafe { ffi::rnp_op_verify_get_signature_count(self.op, out) })

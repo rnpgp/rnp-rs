@@ -43,7 +43,7 @@ pub use crate::ffi_safe::{
 mod armor_type;
 mod input;
 mod output;
-mod stream;
+pub(crate) mod stream;
 
 pub use armor_type::ArmorType;
 pub use input::Input;

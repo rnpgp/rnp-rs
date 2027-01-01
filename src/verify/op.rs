@@ -20,6 +20,9 @@ impl VerifyFlags {
     pub const REQUIRE_ALL_SIGS: Self = Self(ffi::RNP_VERIFY_REQUIRE_ALL_SIGS as u32);
     /// Allow hidden (all-zero keyid) recipients.
     pub const ALLOW_HIDDEN_RECIPIENT: Self = Self(ffi::RNP_VERIFY_ALLOW_HIDDEN_RECIPIENT as u32);
+    /// Allow decryption of obsolete unprotected Symmetrically Encrypted Data
+    /// packets. Wraps `RNP_VERIFY_ALLOW_UNPROTECTED`.
+    pub const ALLOW_UNPROTECTED: Self = Self(ffi::RNP_VERIFY_ALLOW_UNPROTECTED as u32);
 
     pub fn bits(self) -> u32 {
         self.0
@@ -84,14 +87,28 @@ impl<'ctx> VerifyOp<'ctx> {
     }
 
     fn create_inline(ctx: &'ctx Context, input: Input, output: Output) -> Result<Self> {
+        Self::create_inline_recover(ctx, input, output).map_err(|(err, _, _)| err)
+    }
+
+    /// Fallible inline constructor that hands the streams back on failure so
+    /// the streaming API can reclaim the caller's writer instead of dropping
+    /// it inside librnp handle creation.
+    pub(crate) fn create_inline_recover(
+        ctx: &'ctx Context,
+        input: Input,
+        output: Output,
+    ) -> std::result::Result<Self, (crate::error::Error, Input, Output)> {
         let mut op: ffi::rnp_op_verify_t = ptr::null_mut();
-        unsafe {
+        let created = unsafe {
             check(ffi::rnp_op_verify_create(
                 &mut op,
                 ctx.ffi,
                 input.as_ptr(),
                 output.as_ptr(),
-            ))?;
+            ))
+        };
+        if let Err(err) = created {
+            return Err((err, input, output));
         }
         Ok(VerifyOp {
             ctx,
@@ -155,6 +172,13 @@ impl<'ctx> VerifyOp<'ctx> {
         unsafe { check(ffi::rnp_op_verify_set_flags(self.op, flags.bits())) }
     }
 
+    /// Builder-style counterpart of [`Self::set_flags`]; returns `self` for
+    /// chaining.
+    pub fn flags(mut self, flags: VerifyFlags) -> Result<Self> {
+        self.set_flags(flags)?;
+        Ok(self)
+    }
+
     /// Execute the verification, returning the result for inspection.
     /// Ownership of the op's inputs and output moves into the result so
     /// the streams outlive the op handle.
@@ -162,17 +186,28 @@ impl<'ctx> VerifyOp<'ctx> {
     /// If a reader-backed input fails mid-verification, the returned error
     /// is the original [`std::io::Error`] rather than librnp's generic
     /// read/write code.
-    pub fn execute(mut self) -> Result<VerifyResult<'ctx>> {
+    pub fn execute(self) -> Result<VerifyResult<'ctx>> {
+        self.execute_keep_output().0
+    }
+
+    /// As [`VerifyOp::execute`], but returns the owned output stream on
+    /// failure so a streaming caller can reclaim its writer. On success the
+    /// output moves into the [`VerifyResult`].
+    pub(crate) fn execute_keep_output(mut self) -> (Result<VerifyResult<'ctx>>, Option<Output>) {
         let exec = unsafe { check(ffi::rnp_op_verify_execute(self.op)) };
         if let Err(e) = exec {
-            if let Some(io) = self
+            let io = self
                 .inputs
                 .iter_mut()
-                .find_map(|input| input.take_io_error())
-            {
-                return Err(io.into());
-            }
-            return Err(e);
+                .find_map(|input| input.take_io_error());
+            let output = self._output.take();
+            return (
+                Err(match io {
+                    Some(io) => io.into(),
+                    None => e,
+                }),
+                output,
+            );
         }
         let result = VerifyResult {
             ctx: self.ctx,
@@ -181,7 +216,14 @@ impl<'ctx> VerifyOp<'ctx> {
             _output: self._output.take(),
             _phantom: PhantomData,
         };
-        Ok(result)
+        (Ok(result), None)
+    }
+
+    /// Detach the output stream from the op without executing it. Used by
+    /// the streaming verifier to reclaim a writer when configuration fails
+    /// before the operation starts.
+    pub(crate) fn take_output(&mut self) -> Option<Output> {
+        self._output.take()
     }
 }
 
