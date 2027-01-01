@@ -17,6 +17,8 @@ The workspace has three crates, mirroring the `botan-rs` layout:
 | `rnp-sys` | Raw FFI declarations (`links = "rnp"`) | [docs.rs/rnp-sys](https://docs.rs/rnp-sys) |
 | `rnp-src` | Build-time librnp + Botan compilation | [docs.rs/rnp-src](https://docs.rs/rnp-src) |
 
+For the C API reference, command-line manuals, task tutorials and documentation for the other bindings, see the [RNP documentation hub](https://www.rnpgp.org/docs/).
+
 ## Getting started
 
 ### 1. Install build prerequisites
