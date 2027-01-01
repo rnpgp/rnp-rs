@@ -122,6 +122,7 @@ currently requires 1.89).
 | `pqc`            | off     | Build with `ENABLE_PQC=ON` and expose the PQC composites of librnp 0.19.0 (`PqcAlgorithm`, `KeyBuilder::new_pqc`, `Encryptor::prefer_pqc_enc_subkey`). Implies `crypto-refresh`. Requires `vendored` (system librnp rarely has PQC). |
 | `crypto-refresh` | off     | Expose v6 keys, crypto-refresh algorithm names, and v6 PKESK/SKESK. Requires `vendored`. |
 | `logging`        | off     | Gate `Context::set_log_fd` / `set_log_file` for directing librnp's diagnostic output.                                                                                |
+| `tokio`          | off     | Add the `rnp::tokio` async wrappers for sign, verify, and streaming operations, including `AsyncRead`/`AsyncWrite` streaming entry points. |
 
 ## Quick start
 
@@ -380,8 +381,96 @@ let sig = Signer::new(&ctx, b"doc", Mode::Detached)
 | `verify` / `verify_detached`                  | `rnp_op_verify_*_create` + `execute`      |
 | `VerifyResult::signature_count` / `signature_at` | `rnp_op_verify_get_signature_count` / `_at` |
 | `VerifySignature::status` / `key` / `keyid`   | `rnp_signature_get_status` etc.           |
-| `VerifyOp::flags`                             | `rnp_op_verify_set_flags`                 |
+| `VerifyOp::flags` / `VerifyOp::set_flags`     | `rnp_op_verify_set_flags`                 |
 | `generate_revocation_certificate[_with]`      | `rnp_key_export_revocation`               |
+
+### Streaming sign and verify
+
+`Signer::from_reader` and `Signer::build_to_writer` stream a message from any
+`std::io::Read` into any `std::io::Write`. `StreamVerifier` is the typed
+builder for streaming inline verification (writing the plaintext to a writer)
+and detached verification (reading the message from a reader). Every
+streaming call returns a `StreamOutcome` containing the operation result, the
+caller's reclaimed writer (even on failure), cumulative `StreamStats`, and
+librnp's discard request. `StreamConfig` configures optional buffering and
+progress callbacks; see the `streaming` module docs for the exact buffering,
+error, and progress semantics.
+
+```rust
+# use std::io::Cursor;
+# use rnp::*;
+# let ctx = Context::new()?;
+# let key = KeyBuilder::new(Algorithm::Rsa).bits(2048)
+#     .userid("a").hash(Hash::Sha256).add_usage(KeyUsage::Sign).build(&ctx)?;
+let outcome = Signer::from_reader(&ctx, Cursor::new(b"hello".to_vec()), Mode::Inline)?
+    .add_signer(&key)
+    .build_to_writer(
+        Cursor::new(Vec::new()),
+        StreamConfig::new()
+            .buffer_size(64 * 1024)
+            .progress(|stats| println!("{} read, {} written", stats.bytes_read, stats.bytes_written)),
+    );
+outcome.result?;
+let signed = outcome.writer.into_inner();
+
+let outcome = StreamVerifier::inline(
+    &ctx,
+    Cursor::new(signed),
+    Cursor::new(Vec::new()),
+    StreamConfig::new(),
+)?
+.flags(VerifyFlags::REQUIRE_ALL_SIGS)
+.execute();
+let result = outcome.result?;
+assert!(result.any_valid()?);
+assert_eq!(outcome.writer.into_inner(), b"hello");
+# Ok::<(), rnp::Error>(())
+```
+
+With the `tokio` feature, `rnp::tokio` exposes async counterparts for sign,
+verify, and streaming over Tokio's `AsyncRead` / `AsyncWrite` traits:
+`rnp::tokio::{sign, sign_detached, sign_cleartext, verify, verify_detached}`
+and `rnp::tokio::{sign_stream, verify_stream, verify_detached_stream}`, plus
+async terminal methods on `Signer`, `VerifyOp`, and `StreamVerifier`. The
+wrappers borrow the `!Send` librnp handles and run operations inside
+`tokio::task::block_in_place` on the multi-thread runtime; see the `rnp::tokio`
+module docs for runtime requirements and examples.
+
+```rust
+# use std::io::Cursor;
+# use rnp::*;
+# async fn demo(ctx: &Context, key: &Key<'_>) -> Result<(), rnp::Error> {
+let outcome = rnp::tokio::sign_stream(
+    ctx,
+    key,
+    Cursor::new(b"hello".to_vec()),
+    Vec::new(),
+    Mode::Inline,
+    StreamConfig::new(),
+)
+.await;
+outcome.result?;
+let verified = rnp::tokio::verify_stream(
+    ctx,
+    Cursor::new(outcome.writer),
+    Vec::new(),
+    VerifyFlags::default(),
+    StreamConfig::new(),
+)
+.await;
+let result = verified.result?;
+assert!(result.any_valid()?);
+assert_eq!(verified.writer, b"hello");
+# Ok(())
+# }
+```
+
+| Rust                                          | C function                                |
+|-----------------------------------------------|-------------------------------------------|
+| `Signer::from_reader` / `Signer::build_to_writer` | `rnp_op_sign_*_create` + `execute`        |
+| `StreamVerifier::inline` / `detached` / `execute` | `rnp_op_verify_*_create` + `execute`      |
+| `StreamConfig` (`buffer_size`, `progress`)    | Rust-side `BufReader`/`BufWriter` + metered `rnp_input_*` / `rnp_output_*` callbacks |
+| `rnp::tokio::*`, `Signer::*_async`, `VerifyOp::execute_async` | wraps the same librnp operations inside `block_in_place` |
 
 ### Encrypt and decrypt
 

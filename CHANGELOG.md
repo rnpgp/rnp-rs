@@ -12,6 +12,7 @@ are the detailed audit trail for each feature area.
 
 ### Added
 
+- Add streaming sign and verify APIs over `std::io::Read`/`std::io::Write` with typed `StreamConfig` buffering and progress callbacks, the `StreamVerifier` builder, writer-preserving `StreamOutcome` error/discard semantics, and feature-gated Tokio async wrappers (`rnp::tokio`), including `AsyncRead`/`AsyncWrite` streaming; also add chainable `VerifyOp::flags` and `VerifyFlags::ALLOW_UNPROTECTED` ([#160](https://github.com/rnpgp/rnp-rs/issues/160))
 - Expose security-rule enumeration, FIPS-mode query, and action-aware security flags
 
 ### Fixed

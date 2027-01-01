@@ -16,8 +16,10 @@ use crate::error::{Result, check};
 use crate::ffi;
 use crate::key::Key;
 use crate::ops::{ByteSource, Input, MessageSource, Output, or_stream_error};
+use crate::streaming::{StreamConfig, StreamOutcome};
 use crate::verify::{VerifyOp, VerifyResult};
 use std::ffi::CString;
+use std::io::{Read, Write};
 use std::ptr;
 
 // ---------------------------------------------------------------------------
@@ -34,6 +36,34 @@ pub enum Mode {
     /// Cleartext-signed message: plaintext remains readable, signature is
     /// appended as an ASCII-armored block (RFC 4880 §7).
     Cleartext,
+}
+
+/// Where a [`Signer`] gets its message bytes: a slice/blob source, or a
+/// reader held unopened until execution so the streaming path can attach its
+/// progress meter and optional buffer.
+enum Source<'a> {
+    Message(ByteSource<'a>),
+    Reader(Box<dyn Read>),
+}
+
+impl Source<'_> {
+    fn into_input(self) -> Result<Input> {
+        match self {
+            Source::Message(source) => source.into_input(),
+            Source::Reader(reader) => Input::from_boxed_reader(reader),
+        }
+    }
+
+    fn take(&mut self) -> Result<Input> {
+        std::mem::replace(self, Source::Message(ByteSource::Bytes(b""))).into_input()
+    }
+
+    fn into_session_input(self, session: &crate::streaming::StreamSession) -> Result<Input> {
+        match self {
+            Source::Message(source) => source.into_input(),
+            Source::Reader(reader) => session.input(reader),
+        }
+    }
 }
 
 /// Per-signer configuration. Internal — collected by [`Signer::add_signer`]
@@ -125,7 +155,7 @@ impl SignOptions {
 /// ```
 pub struct Signer<'a, 'ctx> {
     ctx: &'ctx Context,
-    source: ByteSource<'a>,
+    source: Source<'a>,
     mode: Mode,
     signers: Vec<SignerSpec>,
     /// Op-level configuration. The builder is the config module: the only
@@ -141,11 +171,34 @@ impl<'a, 'ctx> Signer<'a, 'ctx> {
     pub fn new(ctx: &'ctx Context, message: impl Into<MessageSource<'a>>, mode: Mode) -> Self {
         Signer {
             ctx,
-            source: message.into().0,
+            source: Source::Message(message.into().0),
             mode,
             signers: Vec::new(),
             options: SignOptions::default(),
         }
+    }
+
+    /// Begin signing over any [`std::io::Read`]. For plain one-shot signing
+    /// this behaves like passing `Input::from_reader(reader)?` to
+    /// [`Signer::new`], but keeps the reader unopened until execution so
+    /// [`Signer::build_to_writer`] can attach its progress meter and
+    /// optional buffer.
+    ///
+    /// The reader is consumed lazily while the operation runs, so the
+    /// message is not buffered in memory beyond librnp's stream chunk.
+    /// Reader failures surface the original [`std::io::Error`].
+    pub fn from_reader(
+        ctx: &'ctx Context,
+        reader: impl Read + 'static,
+        mode: Mode,
+    ) -> Result<Self> {
+        Ok(Signer {
+            ctx,
+            source: Source::Reader(Box::new(reader)),
+            mode,
+            signers: Vec::new(),
+            options: SignOptions::default(),
+        })
     }
 
     /// Begin signing over a caller-built [`Input`]. Deprecated: pass the
@@ -278,6 +331,87 @@ impl<'a, 'ctx> Signer<'a, 'ctx> {
         let result = self.execute(input.as_ptr(), output.as_ptr());
         or_stream_error(result, &mut input)?;
         output.into_bytes()
+    }
+
+    /// Execute the signing operation, streaming the result into `writer`
+    /// under `config`.
+    ///
+    /// The writer is always returned in the [`StreamOutcome`] — including
+    /// when signing fails or the writer itself fails — together with the
+    /// cumulative byte counters and librnp's discard request. A failing
+    /// reader, writer, or flush surfaces the original [`std::io::Error`] as
+    /// `Err(Error::Io { .. })`; see [`StreamConfig`] for buffering and
+    /// progress semantics.
+    ///
+    /// ```
+    /// # use std::io::Cursor;
+    /// # use rnp::{Algorithm, Context, Hash, KeyBuilder, KeyUsage, Mode, Signer, StreamConfig};
+    /// # let ctx = Context::new().unwrap();
+    /// # let key = KeyBuilder::new(Algorithm::Rsa).bits(2048)
+    /// #     .userid("alice <a@example.com>").hash(Hash::Sha256)
+    /// #     .add_usage(KeyUsage::Sign).build(&ctx).unwrap();
+    /// let outcome = Signer::from_reader(
+    ///     &ctx,
+    ///     Cursor::new(b"stream me".to_vec()),
+    ///     Mode::Detached,
+    /// )?
+    /// .add_signer(&key)
+    /// .build_to_writer(Cursor::new(Vec::new()), StreamConfig::new().buffer_size(8 * 1024));
+    /// outcome.result?;
+    /// let signature = outcome.writer.into_inner();
+    /// assert!(!signature.is_empty());
+    /// # Ok::<(), rnp::Error>(())
+    /// ```
+    pub fn build_to_writer<W: Write + 'static>(
+        self,
+        writer: W,
+        config: StreamConfig,
+    ) -> StreamOutcome<(), W> {
+        let session = crate::streaming::StreamSession::new(config);
+        self.build_to_writer_with_session(writer, session)
+    }
+
+    /// Shared streaming execution used by [`Signer::build_to_writer`] and
+    /// the Tokio streaming wrappers, which pre-meter their input reader with
+    /// the same session so progress counters span both sides of the stream.
+    pub(crate) fn build_to_writer_with_session<W: Write + 'static>(
+        mut self,
+        writer: W,
+        session: crate::streaming::StreamSession,
+    ) -> StreamOutcome<(), W> {
+        if self.signers.is_empty() {
+            return StreamOutcome::new(
+                Err(crate::error::Error::NullPointer),
+                writer,
+                session.stats(),
+                false,
+            );
+        }
+        let source = std::mem::replace(&mut self.source, Source::Message(ByteSource::Bytes(b"")));
+        let mut input = match source.into_session_input(&session) {
+            Ok(input) => input,
+            Err(err) => return StreamOutcome::new(Err(err), writer, session.stats(), false),
+        };
+        let output = match session.output(writer) {
+            Ok(output) => output,
+            Err((err, writer)) => {
+                return StreamOutcome::new(Err(err), writer, session.stats(), false);
+            }
+        };
+        let exec = self.execute(input.as_ptr(), output.as_ptr());
+        let (writer, reclaimed) = crate::streaming::reclaim_writer::<W>(output);
+        let stats = session.stats();
+        let discarded = reclaimed.discarded;
+        let mut result = match input.take_io_error() {
+            Some(io) => Err(io.into()),
+            None => exec,
+        };
+        if let Some(io) = reclaimed.io_error
+            && !matches!(result, Err(crate::error::Error::Io { .. }))
+        {
+            result = Err(io.into());
+        }
+        StreamOutcome::new(result, writer, stats, discarded)
     }
 
     /// Create and run the sign op. The interface is the builder itself

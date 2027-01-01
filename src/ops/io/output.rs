@@ -54,6 +54,28 @@ impl std::fmt::Debug for WriterOutcome {
     }
 }
 
+/// Crate-internal typed form of [`WriterOutcome`], used by the streaming
+/// API to hand the caller's concrete writer back. Keeping the concrete type
+/// avoids forcing callers into `Box<dyn Write>`.
+pub(crate) struct ReclaimedWriter<T> {
+    pub(crate) writer: T,
+    pub(crate) io_error: Option<std::io::Error>,
+    pub(crate) discarded: bool,
+}
+
+/// Adapter that stores an already-boxed writer as a concrete `Write` value.
+struct BoxedWriter(Box<dyn Write>);
+
+impl Write for BoxedWriter {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        self.0.write(buf)
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        self.0.flush()
+    }
+}
+
 /// Flags for [`Output::to_file`]. Wraps the `RNP_OUTPUT_FILE_*` constants.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct OutputFileFlags(pub u32);
@@ -155,25 +177,47 @@ impl Output {
     /// [`Output::into_writer`]. The writer must not be used elsewhere while
     /// the [`Output`] exists.
     pub fn to_writer(writer: impl Write + 'static) -> Result<Self> {
-        Self::to_boxed_writer(Box::new(writer))
+        match Self::to_any_writer(Box::new(writer)) {
+            Ok(output) => Ok(output),
+            Err((err, _)) => Err(err),
+        }
     }
 
     /// As [`Output::to_writer`], for an already-boxed writer.
     pub fn to_boxed_writer(writer: Box<dyn Write>) -> Result<Self> {
+        match Self::to_any_writer(Box::new(BoxedWriter(writer))) {
+            Ok(output) => Ok(output),
+            Err((err, _)) => Err(err),
+        }
+    }
+
+    /// Internal constructor shared by `to_writer` / `to_boxed_writer`.
+    /// Returns the still-boxed writer on failure so a streaming caller can
+    /// recover its concrete sink instead of losing it with an allocation
+    /// or handle-creation failure.
+    pub(crate) fn to_any_writer(
+        writer: Box<dyn stream::AnyWrite>,
+    ) -> std::result::Result<Self, (error::Error, Box<dyn stream::AnyWrite>)> {
         let state = Box::new(stream::WriterState::new(writer));
         let (writer_cb, closer_cb, app_ctx) = stream::writer_callbacks(&state);
         let mut handle: ffi::rnp_output_t = ptr::null_mut();
-        unsafe {
+        let created = unsafe {
             check(ffi::rnp_output_to_callback(
                 &mut handle,
                 writer_cb,
                 closer_cb,
                 app_ctx,
-            ))?;
+            ))
+        };
+        if let Err(err) = created {
+            // No callbacks have fired; reclaim the writer without running
+            // the closer.
+            let (writer, _, _, _) = stream::finish_writer(state);
+            return Err((err, writer));
         }
         if handle.is_null() {
-            // No callbacks have fired; `state` drops normally here.
-            return Err(error::Error::NullPointer);
+            let (writer, _, _, _) = stream::finish_writer(state);
+            return Err((error::Error::NullPointer, writer));
         }
         Ok(Output {
             handle,
@@ -361,9 +405,43 @@ impl Output {
         let state = self.state.take()?;
         let (writer, io_error, discarded, _closed) = stream::finish_writer(state);
         Some(WriterOutcome {
-            writer,
+            writer: stream::AnyWrite::into_write(writer),
             io_error,
             discarded,
+        })
+    }
+
+    /// Reclaim a writer-backed output as its original concrete type.
+    ///
+    /// Used by the streaming API to return the caller's writer. Returns
+    /// `None` for non-writer-backed outputs and `Err(WriterOutcome)` when the
+    /// stored concrete type does not match `T` (which can only happen when
+    /// the output was created by a different constructor than the caller
+    /// assumes).
+    pub(crate) fn into_typed_writer<T: Write + 'static>(
+        mut self,
+    ) -> Option<std::result::Result<ReclaimedWriter<T>, WriterOutcome>> {
+        if !self.handle.is_null() {
+            // SAFETY: handle was produced by rnp_output_to_* and not yet
+            // destroyed; destroying it fires the closer exactly once.
+            unsafe {
+                let _ = ffi::rnp_output_destroy(self.handle);
+            }
+            self.handle = ptr::null_mut();
+        }
+        let state = self.state.take()?;
+        let (writer, io_error, discarded, _closed) = stream::finish_writer(state);
+        Some(match stream::downcast_any_write::<T>(writer) {
+            Ok(writer) => Ok(ReclaimedWriter {
+                writer,
+                io_error,
+                discarded,
+            }),
+            Err(writer) => Err(WriterOutcome {
+                writer: stream::AnyWrite::into_write(writer),
+                io_error,
+                discarded,
+            }),
         })
     }
 

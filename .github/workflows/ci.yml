@@ -96,7 +96,7 @@ jobs:
         run: cargo fmt --all -- --check
 
       - name: cargo clippy
-        run: cargo clippy --all-targets --features vendored -- -D warnings
+        run: cargo clippy --all-targets --features vendored,tokio -- -D warnings
 
       - name: cargo test
         run: cargo test --features vendored --no-fail-fast
@@ -104,7 +104,7 @@ jobs:
       - name: cargo doc
         env:
           RUSTDOCFLAGS: -D warnings
-        run: cargo doc --no-deps --features vendored
+        run: cargo doc --no-deps --features vendored,tokio
 
   # ---------------------------------------------------------------------
   # MSRV check: ensure the crate compiles on the declared minimum
@@ -189,11 +189,12 @@ jobs:
         run: cargo test --features vendored --no-fail-fast
 
   # ---------------------------------------------------------------------
-  # crypto-refresh and PQC builds — the same pinned librnp source as the
-  # vendored job, with ENABLE_CRYPTO_REFRESH=ON and, for the pqc leg,
-  # ENABLE_PQC=ON. Botan is built from source by botan-src with the PQC
-  # modules enabled for the pqc leg. Both legs are separate libraries (the
-  # flavor decides the CMake options), so both need their own run.
+  # crypto-refresh, PQC, and Tokio feature builds — the same pinned librnp
+  # source as the vendored job, with ENABLE_CRYPTO_REFRESH=ON and, for the
+  # pqc leg, ENABLE_PQC=ON; the tokio leg exercises the feature-gated async
+  # wrappers against the default librnp build. The crypto-refresh/PQC legs
+  # are separate libraries (the flavor decides the CMake options), so each
+  # needs its own run.
   # ---------------------------------------------------------------------
   pqc:
     name: ${{ matrix.name }}
@@ -207,6 +208,8 @@ jobs:
             features: vendored,crypto-refresh
           - name: pqc + crypto-refresh
             features: vendored,pqc
+          - name: tokio async
+            features: vendored,tokio
     steps:
       - uses: actions/checkout@v7
 

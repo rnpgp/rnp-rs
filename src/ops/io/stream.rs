@@ -46,7 +46,7 @@
 //! [`Output::into_writer`](super::Output::into_writer)) and the writer is
 //! left unflushed.
 
-use std::any::Any;
+use std::any::{Any, TypeId};
 use std::io::{Error, Read, Write};
 use std::os::raw::c_void;
 use std::panic::{AssertUnwindSafe, catch_unwind, resume_unwind};
@@ -55,6 +55,47 @@ use crate::ffi;
 
 /// Panic payload deferred from a thunk back to Rust-side code.
 type PanicPayload = Box<dyn Any + Send + 'static>;
+
+/// Type-erased writer that keeps enough type information to recover the
+/// original concrete writer when the caller asks for it (streaming sign and
+/// verify return the caller's writer so sinks stay reusable).
+pub(crate) trait AnyWrite: Write + Any {
+    fn as_any(&self) -> &dyn Any;
+    fn into_any(self: Box<Self>) -> Box<dyn Any>;
+    fn into_write(self: Box<Self>) -> Box<dyn Write>;
+}
+
+impl<T: Write + 'static> AnyWrite for T {
+    fn as_any(&self) -> &dyn Any {
+        self
+    }
+
+    fn into_any(self: Box<Self>) -> Box<dyn Any> {
+        self
+    }
+
+    fn into_write(self: Box<Self>) -> Box<dyn Write> {
+        self
+    }
+}
+
+/// Recover `T` from a boxed writer if the writer's concrete type matches.
+pub(crate) fn downcast_any_write<T: Write + 'static>(
+    writer: Box<dyn AnyWrite>,
+) -> Result<T, Box<dyn AnyWrite>> {
+    // Call through UFCS: method-call syntax on `Box<dyn AnyWrite>` would
+    // select the blanket `AnyWrite for Box<dyn AnyWrite>` impl (a boxed
+    // writer is itself `Write + 'static`) instead of dispatching through
+    // the vtable to the concrete writer.
+    if AnyWrite::as_any(&*writer).type_id() != TypeId::of::<T>() {
+        return Err(writer);
+    }
+    let any = AnyWrite::into_any(writer);
+    match any.downcast::<T>() {
+        Ok(typed) => Ok(*typed),
+        Err(_) => unreachable!("TypeId matched the requested concrete writer type"),
+    }
+}
 
 /// A boxed reader plus the deferred outcome of its last failed callback.
 pub(super) struct ReaderState {
@@ -75,7 +116,7 @@ impl ReaderState {
 
 /// A boxed writer plus the deferred outcomes of its callbacks.
 pub(super) struct WriterState {
-    writer: Box<dyn Write>,
+    writer: Box<dyn AnyWrite>,
     pub(super) error: Option<Error>,
     panic: Option<PanicPayload>,
     /// Set by the closer: `true` when librnp asked for the written data to
@@ -86,7 +127,7 @@ pub(super) struct WriterState {
 }
 
 impl WriterState {
-    pub(super) fn new(writer: Box<dyn Write>) -> Self {
+    pub(super) fn new(writer: Box<dyn AnyWrite>) -> Self {
         WriterState {
             writer,
             error: None,
@@ -217,7 +258,7 @@ pub(super) fn finish_reader(state: Box<ReaderState>) -> (Box<dyn Read>, Option<E
 #[allow(clippy::boxed_local)]
 pub(super) fn finish_writer(
     state: Box<WriterState>,
-) -> (Box<dyn Write>, Option<Error>, bool, bool) {
+) -> (Box<dyn AnyWrite>, Option<Error>, bool, bool) {
     let WriterState {
         writer,
         error,
