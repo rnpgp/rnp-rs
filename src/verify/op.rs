@@ -155,6 +155,16 @@ impl<'ctx> VerifyOp<'ctx> {
         unsafe { check(ffi::rnp_op_verify_set_flags(self.op, flags.bits())) }
     }
 
+    /// Set the maximum number of decompressed bytes allowed during
+    /// verification, summed across all compression layers. Wraps
+    /// `rnp_op_verify_set_output_limit`.
+    ///
+    /// librnp's default is 16 GiB. Pass `0` to disable the limit. Processing
+    /// fails when the limit is exceeded.
+    pub fn set_output_limit(&mut self, limit: u64) -> Result<()> {
+        unsafe { check(ffi::rnp_op_verify_set_output_limit(self.op, limit)) }
+    }
+
     /// Execute the verification, returning the result for inspection.
     /// Ownership of the op's inputs and output moves into the result so
     /// the streams outlive the op handle.

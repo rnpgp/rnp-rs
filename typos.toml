@@ -2,7 +2,7 @@
 # See: https://github.com/crate-ci/typos
 
 [files]
-extend-exclude = ["target/", ".git/", "vendor/", "TODO.roadmap/"]
+extend-exclude = ["target/", ".git/", "vendor/", "TODO.roadmap/", "tests/data/"]
 
 [default.extend-words]
 # Project-specific terms

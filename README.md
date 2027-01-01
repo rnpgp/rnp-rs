@@ -5,8 +5,9 @@ Idiomatic Rust binding to the [RNP](https://github.com/rnpgp/rnp) OpenPGP
 
 RNP is the C++ OpenPGP implementation that powers Mozilla Thunderbird.
 This crate provides a thin, safe Rust wrapper over its public C FFI
-(declared in `include/rnp/rnp.h`) — with **full surface parity**: all 293
-public functions of librnp 0.18.1 are covered (see
+(declared in `include/rnp/rnp.h`) — with **full surface parity**: all 303
+public functions of the pinned librnp 0.19.0-pre headers are covered (299
+wrapped directly, 4 documented builder equivalents; see
 [`docs/PARITY.md`](docs/PARITY.md)).
 
 The workspace has three crates, mirroring the `botan-rs` layout:

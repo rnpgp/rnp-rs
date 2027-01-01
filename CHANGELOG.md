@@ -12,6 +12,7 @@ are the detailed audit trail for each feature area.
 
 ### Added
 
+- Wrap the librnp 0.19.0 additions: key backup archives (`backup` module), human-readable entropy encoding (`entropy` module), extended secret-key protection (`Key::protect_ex`), verification output limits (`VerifyOp::set_output_limit`), and photo UIDs (`Uid::photo`)
 - Expose security-rule enumeration, FIPS-mode query, and action-aware security flags
 
 ### Fixed
