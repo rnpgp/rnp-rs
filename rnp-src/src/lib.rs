@@ -67,7 +67,7 @@ pub const RNP_VERSION: &str = "0.19.0-pre";
 /// To bump: update the ref to the new upstream commit or release tag, run the
 /// vendored and the vendored+pqc builds (the CI jobs "vendored",
 /// "pqc + crypto-refresh" and "crypto-refresh" validate), ship.
-pub const RNP_REF: &str = "v0.19.0-rc.1";
+pub const RNP_REF: &str = "v0.19.0-rc.2";
 
 /// The cache variable librnp's CMake uses to record the SEC1-loader FFI
 /// probe verdict (`check_cxx_symbol_exists("botan_pubkey_load_ecdsa_sec1" ...)
