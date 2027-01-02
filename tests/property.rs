@@ -27,6 +27,7 @@ proptest! {
     #[test]
     fn encrypt_decrypt_roundtrip_preserves_plaintext(plaintext in any_plaintext()) {
         let ctx = Context::new()?;
+        common::allow_rsa_encryption(&ctx);
         let key = KeyBuilder::new(Algorithm::Rsa)
             .bits(2048)
             .userid("prop-enc <prop@example.com>")

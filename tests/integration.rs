@@ -2,6 +2,8 @@
 
 #![allow(deprecated)]
 
+mod common;
+
 use rnp::{
     Algorithm, Cipher, Compression, Context, ErrorKind, Hash, KeyBuilder, KeyIdentifier, KeyUsage,
     Output, ProtectOptions, SubkeyBuilder, from_rnp_code, unknown_variant,
@@ -133,6 +135,7 @@ fn rnp_error_to_io_error_preserves_kind_for_not_found() {
 #[test]
 fn multi_recipient_encryption_round_trips() {
     let ctx = Context::new().expect("ctx");
+    common::allow_rsa_encryption(&ctx);
     let alice = KeyBuilder::new(Algorithm::Rsa)
         .bits(2048)
         .userid("alice <alice@multi.example>")
@@ -167,6 +170,7 @@ fn multi_recipient_encryption_round_trips() {
 #[test]
 fn sign_and_encrypt_combined() {
     let ctx = Context::new().expect("ctx");
+    common::allow_rsa_encryption(&ctx);
     let signer = KeyBuilder::new(Algorithm::Rsa)
         .bits(2048)
         .userid("signer <signer@se.example>")
@@ -201,6 +205,7 @@ fn sign_and_encrypt_combined() {
 #[test]
 fn password_and_recipient_encryption() {
     let ctx = Context::new().expect("ctx");
+    common::allow_rsa_encryption(&ctx);
     let recipient = KeyBuilder::new(Algorithm::Rsa)
         .bits(2048)
         .userid("pwrc <pwrc@example>")
