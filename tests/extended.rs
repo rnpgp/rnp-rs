@@ -175,6 +175,7 @@ fn identifier_iterator_yields_keys() {
 #[test]
 fn verify_result_exposes_recipient_after_decrypt() {
     let ctx = Context::new().expect("ctx");
+    common::allow_rsa_encryption(&ctx);
     let key = KeyBuilder::new(Algorithm::Rsa)
         .bits(2048)
         .userid("vrf <vrf@example.com>")

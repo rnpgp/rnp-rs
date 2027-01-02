@@ -2,9 +2,12 @@
 
 #![allow(deprecated)]
 
+mod common;
+
 use rnp::{Algorithm, Context, Decryptor, Encryptor, KeyBuilder, KeyUsage, Output};
 
 fn make_enc_key(ctx: &Context) -> rnp::Key<'_> {
+    common::allow_rsa_encryption(ctx);
     KeyBuilder::new(Algorithm::Rsa)
         .bits(2048)
         .userid("enc <enc@example.com>")

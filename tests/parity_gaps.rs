@@ -240,6 +240,7 @@ fn request_password_returns_secret_string() {
 #[test]
 fn default_key_for_returns_subkey_for_encrypt_usage() {
     let ctx = Context::new().expect("ctx");
+    common::allow_rsa_encryption(&ctx);
     let primary = KeyBuilder::new(Algorithm::Rsa)
         .bits(2048)
         .userid("dk <dk@example.com>")

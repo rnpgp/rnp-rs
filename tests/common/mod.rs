@@ -40,8 +40,25 @@ pub fn signing_key_v6<'a>(ctx: &'a Context, uid: &str) -> rnp::Key<'a> {
     b.build(ctx).expect("signing key (v6)")
 }
 
+/// Allow legacy RSA PKCS#1 v1.5 public-key encryption on `ctx`.
+///
+/// librnp 0.19.0-rc.2 marks legacy RSA PKESK encryption insecure by default.
+/// Tests that deliberately exercise RSA encryption add the same action-scoped
+/// override rule that librnp's own `allow_legacy_encryption` test helper uses.
+pub fn allow_rsa_encryption(ctx: &Context) {
+    let rule = rnp::SecurityRule::new(
+        rnp::SecurityLevel::Default,
+        rnp::SecurityFlags::OVERRIDE | rnp::SecurityFlags::ENCRYPT,
+        rnp::FeatureType::PublicKeyAlgorithm,
+        "RSA",
+    );
+    ctx.add_security_rule(&rule)
+        .expect("allow legacy RSA encryption");
+}
+
 /// Build an RSA-2048 encryption key with the given userid.
 pub fn encryption_key<'a>(ctx: &'a Context, uid: &str) -> rnp::Key<'a> {
+    allow_rsa_encryption(ctx);
     KeyBuilder::new(Algorithm::Rsa)
         .bits(2048)
         .userid(uid)

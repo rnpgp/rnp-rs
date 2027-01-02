@@ -260,6 +260,7 @@ fn key_provider_can_be_installed_and_trait_is_implementable() {
 #[test]
 fn default_key_for_returns_encryption_capable_subkey() {
     let ctx = Context::new().expect("ctx");
+    common::allow_rsa_encryption(&ctx);
     let primary = KeyBuilder::new(Algorithm::Rsa)
         .bits(2048)
         .userid("dk <dk@example.com>")

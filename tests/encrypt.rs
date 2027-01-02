@@ -1,9 +1,12 @@
 //! Phase 6: encryption + decryption round-trips.
 
+mod common;
+
 use rnp::{Algorithm, Cipher, Context, Encryptor, Hash, KeyBuilder, KeyUsage, Output, decrypt};
 use rnp::{Compression, ErrorKind};
 
 fn make_encryption_key<'a>(ctx: &'a Context, uid: &str) -> rnp::Key<'a> {
+    common::allow_rsa_encryption(ctx);
     KeyBuilder::new(Algorithm::Rsa)
         .bits(2048)
         .userid(uid)
